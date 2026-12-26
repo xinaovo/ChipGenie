@@ -1,0 +1,16 @@
+[package]
+name = "chipgenie-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Transport-agnostic protocol, database and rendering core for ChipGenie"
+
+[lib]
+doctest = false
+
+[dependencies]
+hex = "=0.4.3"
+pymeta = "=1.1.0"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+toml = "=0.5.11"

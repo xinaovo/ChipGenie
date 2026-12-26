@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""Convert a legacy ChipGenius Chips.wdb file into ChipGenie's TOML database.
+
+The original Chips.wdb is not distributed with ChipGenie.  This converter is
+provided so a TOML database (`ChipGenie/data/chips.toml`) can be regenerated
+from a legally obtained copy of the original file.  The legacy input is read
+with Python's GBK codec and converted to an explicitly UTF-8 TOML output; the
+Rust runtime only ever reads and writes UTF-8 TOML and has no GBK or WDB code.
+
+Legacy format recap:
+  bytes 0..2   FF FE
+  bytes 2..12  ASCII date YYYY-MM-DD
+  bytes 12..14 CRLF
+  bytes 14..16 "WR"
+  bytes 16..   XOR-encrypted (key 19 86 10 18) legacy GBK text, CRLF lines
+               * lines with tabs: 8-column USB device table
+               * lines without tabs, length > 11: flash-ID table
+
+Usage:
+  python3 scripts/convert_wdb_to_toml.py INPUT.wdb -o data/chips.toml
+  python3 scripts/convert_wdb_to_toml.py INPUT.wdb > data/chips.toml
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+KEY = bytes([0x19, 0x86, 0x10, 0x18])
+ALLOWED_KINDS = {"SLC", "MLC", "TLC", "QLC"}
+
+
+def toml_quote(value: str) -> str:
+    """Return a TOML basic string literal for value."""
+    out = ['"']
+    for ch in value:
+        code = ord(ch)
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == '"':
+            out.append('\\"')
+        elif ch == "\b":
+            out.append("\\b")
+        elif ch == "\t":
+            out.append("\\t")
+        elif ch == "\n":
+            out.append("\\n")
+        elif ch == "\f":
+            out.append("\\f")
+        elif ch == "\r":
+            out.append("\\r")
+        elif code < 0x20 or code == 0x7F:
+            out.append(f"\\u{code:04X}")
+        else:
+            out.append(ch)
+    out.append('"')
+    return "".join(out)
+
+
+def parse_flash_line(line: str):
+    if len(line) <= 11:
+        return None
+    prefix = line[:8]
+    if any(c not in "0123456789abcdefABCDEF" for c in prefix):
+        return None
+    rest = line[8:]
+    split_at = next((i for i, c in enumerate(rest) if c.isspace()), None)
+    if split_at is None:
+        return None
+    metadata = rest[:split_at]
+    part_text = rest[split_at:].lstrip()
+    if not part_text or "-" not in metadata:
+        return None
+    kind, page_size = metadata.split("-", 1)
+    if kind not in ALLOWED_KINDS or not page_size:
+        return None
+    parts = []
+    for raw in part_text.split("#"):
+        seg = raw.strip()
+        if seg.startswith("?"):
+            seg = seg[1:].strip()
+        if not seg.startswith("["):
+            continue
+        close = seg.find("]")
+        if close < 0:
+            continue
+        inside = seg[1:close]
+        upper = inside.upper()
+        if not upper.endswith("CE"):
+            continue
+        ce_text = inside[: -2].strip()
+        try:
+            ce = int(ce_text, 10)
+        except ValueError:
+            continue
+        if ce < 0:
+            continue
+        part = seg[close + 1 :].strip()
+        if not part:
+            continue
+        parts.append((ce, part))
+    if not parts:
+        return None
+    return prefix.upper(), kind, page_size, parts
+
+
+def convert(data: bytes):
+    if len(data) < 16:
+        raise ValueError("file shorter than 16-byte header")
+    if data[0:2] != b"\xff\xfe":
+        raise ValueError("missing FF FE BOM")
+    try:
+        date = data[2:12].decode("ascii")
+    except UnicodeDecodeError as exc:
+        raise ValueError("date is not ASCII") from exc
+    if (
+        len(date) != 10
+        or date[4] != "-"
+        or date[7] != "-"
+        or not all(date[i].isdigit() for i in (0, 1, 2, 3, 5, 6, 8, 9))
+    ):
+        raise ValueError(f"invalid date {date!r} (expected YYYY-MM-DD)")
+    if data[12:14] != b"\r\n":
+        raise ValueError("missing CRLF after date")
+    if data[14:16] != b"WR":
+        raise ValueError("missing WR magic at offset 14")
+
+    plain = bytes(b ^ KEY[i % 4] for i, b in enumerate(data[16:]))
+    try:
+        text = plain.rstrip(b"\x00").decode("gbk")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"payload is not valid GBK: {exc}") from exc
+
+    usb_rows = []
+    flash_rows = []
+    skipped = []
+    for line_no, line in enumerate(text.split("\r\n"), 1):
+        if not line:
+            continue
+        if "\t" in line:
+            cols = line.split("\t")
+            if len(cols) != 8:
+                skipped.append((line_no, f"USB row has {len(cols)} columns"))
+                continue
+            usb_rows.append(cols)
+        elif len(line) > 11:
+            parsed = parse_flash_line(line)
+            if parsed is None:
+                skipped.append((line_no, "unparseable flash row"))
+            else:
+                flash_rows.append(parsed)
+
+    return date, usb_rows, flash_rows, skipped
+
+
+def render_toml(date: str, usb_rows, flash_rows) -> str:
+    lines = [
+        "# ChipGenie database (TOML).",
+        "# Generated by scripts/convert_wdb_to_toml.py from a ChipGenius Chips.wdb.",
+        "# The original Chips.wdb binary is not distributed with ChipGenie.",
+        "format_version = 1",
+        f"date = {toml_quote(date)}",
+        'source = "ChipGenius Chips.wdb (converted)"',
+        "",
+        "# USB VID/PID device table (8 columns in the legacy database).",
+    ]
+    usb_fields = (
+        "vid",
+        "pid",
+        "chip_vendor",
+        "chip_model",
+        "brand_vendor",
+        "description",
+        "url",
+        "tool_version",
+    )
+    for row in usb_rows:
+        lines.append("[[usb]]")
+        for field, value in zip(usb_fields, row):
+            lines.append(f"{field} = {toml_quote(value)}")
+        lines.append("")
+    lines.append("# Flash ID mapping table.")
+    for prefix, kind, page_size, parts in flash_rows:
+        lines.append("[[flash]]")
+        lines.append(f"flash_id = {toml_quote(prefix)}")
+        lines.append(f"kind = {toml_quote(kind)}")
+        lines.append(f"page_size = {toml_quote(page_size)}")
+        parts_text = ", ".join(
+            f"{{ ce = {ce}, part = {toml_quote(part)} }}" for ce, part in parts
+        )
+        lines.append(f"parts = [{parts_text}]")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("input", type=Path, help="path to legacy Chips.wdb")
+    parser.add_argument(
+        "-o", "--output", type=Path, help="output TOML path (default: stdout)"
+    )
+    args = parser.parse_args(argv)
+
+    try:
+        data = args.input.read_bytes()
+        date, usb_rows, flash_rows, skipped = convert(data)
+        rendered = render_toml(date, usb_rows, flash_rows)
+    except (OSError, ValueError) as exc:
+        print(f"convert_wdb_to_toml: error: {exc}", file=sys.stderr)
+        return 1
+
+    encoded = rendered.encode("utf-8")
+    if args.output is None:
+        sys.stdout.buffer.write(encoded)
+        sys.stdout.buffer.flush()
+    else:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_bytes(encoded)
+        print(
+            f"wrote {args.output} (date {date}, {len(usb_rows)} USB entries, "
+            f"{len(flash_rows)} flash entries, {len(skipped)} skipped)",
+            file=sys.stderr,
+        )
+    for line_no, reason in skipped[:20]:
+        print(f"warning: line {line_no}: {reason}", file=sys.stderr)
+    if len(skipped) > 20:
+        print(f"warning: ... and {len(skipped) - 20} more skipped lines", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,16 @@
+[package]
+name = "chipgenie-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CLI and nusb transport for ChipGenie"
+
+[[bin]]
+name = "chipgenie"
+path = "src/main.rs"
+
+[dependencies]
+chipgenie-core = { path = "../chipgenie-core" }
+clap = { version = "=4.5.53", features = ["derive"] }
+nusb = "=0.2.1"
+serde_json = "=1.0.157"

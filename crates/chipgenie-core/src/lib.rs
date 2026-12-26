@@ -1,0 +1,72 @@
+#![forbid(unsafe_code)]
+//! Transport-agnostic core for ChipGenie.
+//!
+//! All protocol framing, UTF-8 TOML database parsing and PyMeta compile-time
+//! embedding, device probing, result types, and human/JSON rendering live here
+//! so that a future WebUSB backend only needs to implement [`UsbTransport`].
+
+pub mod alcor;
+pub mod bot;
+pub mod chipsbank;
+pub mod database;
+pub mod innostor;
+pub mod ite;
+pub mod micov;
+pub mod phison;
+pub mod probe;
+pub mod report;
+pub mod skymedi;
+pub mod smi;
+pub mod sss;
+pub mod transport;
+pub mod vendor;
+
+pub use alcor::{
+    alcor_chip_part, alcor_flash_vendor, flash_id_hex, parse_alcor_firmware_response,
+    parse_alcor_flash_response, parse_alcor_id_response, probe_alcor, AlcorError, AlcorId,
+    AlcorProbe, ALCOR_TOOLS_URL,
+};
+pub use bot::{
+    build_cbw, inquiry_cdb, parse_capacity, parse_csw, parse_inquiry, read_capacity_10_cdb,
+    scsi_inquiry, scsi_read_capacity, scsi_test_unit_ready, test_unit_ready_cdb, Bot, BotError,
+    CapacityInfo, Csw, InquiryInfo,
+};
+pub use chipsbank::{
+    parse_chipsbank_flag68_flash, parse_chipsbank_flag74_flash, parse_chipsbank_old_flash,
+    parse_chipsbank_stage1, probe_chipsbank, ChipsbankError, ChipsbankInfo, ChipsbankProbe,
+};
+pub use database::{parse_toml_database, Database, DbError, FlashEntry, FlashPart, UsbEntry};
+pub use innostor::{
+    format_innostor_firmware, innostor_cmd_firmware, innostor_cmd_nand,
+    parse_innostor_inqu_response, parse_innostor_nand_response, probe_innostor, InnostorError,
+    InnostorInfo, InnostorModel, InnostorProbe,
+};
+pub use ite::{
+    parse_ite_inquiry_response, parse_ite_it_flash_response, parse_ite_ut_flash_response,
+    probe_ite, IteError, IteInfo, IteProbe,
+};
+pub use micov::{parse_micov_info_response, probe_micov, MicovError, MicovInfo, MicovProbe};
+pub use phison::{
+    parse_phison_flash_response, parse_phison_info_response, probe_phison, PhisonError, PhisonInfo,
+    PhisonProbe, PHISON_CMD_FLASH, PHISON_CMD_INFO, PHISON_CMD_INIT, PHISON_FLASH_LEN,
+    PHISON_INFO_LEN,
+};
+pub use probe::{
+    capacity_hint, format_gib, probe_device, probe_device_with_options, DeviceDetails, UsbSpeed,
+    VendorProbeSelection,
+};
+pub use report::{
+    decode_db_report, decode_db_to_json, list_to_json, render_decode_db_text, render_list_text,
+    render_report_text, report_to_json, DecodeDbReport, DeviceReport, FlashInfo, FlashMatchReport,
+    FlashPartReport, InterfaceSummary, UsbDeviceSummary,
+};
+pub use skymedi::{
+    parse_skymedi_flash_response, parse_skymedi_inquiry_response, probe_skymedi, SkymediError,
+    SkymediInfo, SkymediProbe,
+};
+pub use smi::{parse_smi_model_fields, probe_smi, SmiError, SmiInfo, SmiProbe};
+pub use sss::{
+    parse_sss_flash_response, parse_sss_inquiry_response, probe_sss, SssError, SssInfo, SssProbe,
+};
+pub use transport::{ControlInRequest, ControlType, Recipient, TransportError, UsbTransport};
+pub use vendor::{VendorFamily, VendorProbeResult};
