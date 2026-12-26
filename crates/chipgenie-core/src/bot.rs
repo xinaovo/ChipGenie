@@ -20,6 +20,10 @@ pub const CBW_LEN: usize = 31;
 pub const CSW_LEN: usize = 13;
 /// Standard INQUIRY allocation length.
 pub const INQUIRY_LEN: usize = 36;
+/// Allocation length used by ChipGenius's extended INQUIRY vendor probe.
+pub const EXTENDED_INQUIRY_ALLOCATION: u8 = 0x4f;
+/// Data-transfer length used by ChipGenius's extended INQUIRY vendor probe.
+pub const EXTENDED_INQUIRY_LEN: usize = 0x80;
 /// READ CAPACITY(10) response length.
 pub const CAPACITY_LEN: usize = 8;
 
@@ -241,6 +245,11 @@ pub fn inquiry_cdb() -> [u8; 6] {
     [0x12, 0, 0, 0, INQUIRY_LEN as u8, 0]
 }
 
+/// CDB for the extended INQUIRY used by ChipGenius vendor detection.
+pub fn extended_inquiry_cdb() -> [u8; 6] {
+    [0x12, 0, 0, 0, EXTENDED_INQUIRY_ALLOCATION, 0]
+}
+
 /// CDB for SCSI READ CAPACITY(10) (10 bytes).
 pub fn read_capacity_10_cdb() -> [u8; 10] {
     [0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -331,6 +340,24 @@ pub async fn scsi_inquiry<T: UsbTransport>(
         .command(transport, ep_out, ep_in, &inquiry_cdb(), None, INQUIRY_LEN)
         .await?;
     parse_inquiry(&data)
+}
+
+/// Send the extended SCSI INQUIRY used by ChipGenius vendor detection.
+pub async fn scsi_extended_inquiry<T: UsbTransport>(
+    bot: &mut Bot,
+    transport: &mut T,
+    ep_out: u8,
+    ep_in: u8,
+) -> Result<Vec<u8>, BotError> {
+    bot.command(
+        transport,
+        ep_out,
+        ep_in,
+        &extended_inquiry_cdb(),
+        None,
+        EXTENDED_INQUIRY_LEN,
+    )
+    .await
 }
 
 /// Send SCSI READ CAPACITY(10) and parse the result.

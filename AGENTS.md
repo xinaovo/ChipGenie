@@ -34,6 +34,15 @@ UTF-8 TOML database and offline legacy converter.
 - Avoid hand-editing generated TOML; if the database must change, update the
   converter/regenerate and keep converter output deterministic.
 
+## Detection rules
+
+- Auto vendor selection must use the general ChipGenius extended SCSI INQUIRY
+  signature detector when VID/PID is absent from the database; do not add
+  per-controller detection hacks or rely on product/manufacturer strings.
+- Flash `Total Capacity` is NAND-derived only (`NAND table × CE × channel`).
+  Never fall back to `READ CAPACITY` / `reported_capacity`; keep reported
+  capacity as separate diagnostic output for fake-drive detection.
+
 ## Layout
 
 - `crates/` — Rust workspace members (`chipgenie-core`, `chipgenie-cli`).

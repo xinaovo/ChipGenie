@@ -148,9 +148,11 @@ Notes:
   PID wildcard), show it as `Tools on web:`. For Alcor-detected devices, fall back
   to `http://dl.mydigit.net/special/up/alcor.html` to match reference output.
 - Include `Reported Capacity` from SCSI READ CAPACITY(10) in JSON and optionally
-  in human output. For the ChipGenius-style `Total Capacity` in the flash line,
-  use the known flash-capacity hint table (below) and otherwise fall back to the
-  READ CAPACITY value formatted as GiB.
+  in human output as diagnostic data only. For the ChipGenius-style
+  `Total Capacity` in the flash line, ALWAYS derive capacity from NAND info
+  (`flash-ID capacity table × CE count × channel factor`). NEVER fall back to
+  READ CAPACITY / reported capacity; if NAND capacity is unknown, display
+  `Unknown` (this tool is used to detect fake-capacity drives).
 
 ## Legacy Chips.wdb converter format (offline script only)
 
@@ -215,19 +217,36 @@ Implement pure CBW builder / CSW parser and an async helper:
 ## Vendor selection notes
 
 Auto mode picks the vendor probe from the matched VID/PID database row first.
-If the row is missing or its vendor is unknown, it inspects USB descriptor
-manufacturer/product strings and SCSI INQUIRY vendor/product strings for
-controller hints (e.g. `SMI Corporation`, `SMI`, `Alcor`, `Phison`, ...).
-Alcor remains the final fallback when no hint matches.
+If the row is missing or its vendor is unknown, it runs ChipGenius's general
+vendor hint detector (`0x4b74cb`): send SCSI INQUIRY with CDB
+`[0x12, 0, 0, 0, 0x4f, 0]` / 0x80-byte data-in, then classify fixed response
+byte offsets:
 
-SMI (SM3267AE hardware-validated): the call-1 compact model at `0x4d` selects
-the fallback `F0 2A` -> `F0 06` path; call-3 `0x190` gives the version
-(`ISP 170110-0AE`). In the call-4 `SM326x` layout, repeated CE slots collapse to
-one displayed 6-byte ID, erased `FFFF` suffix slots are ignored, CE count counts
+- bytes `5..8` or `0x35..0x38` == `"smi"` -> SMI
+- bytes `0x28..0x2d` == `"SPECF"` / `"BWSE1"` / `"BWSE2"` -> IS918 family
+- bytes `0x24..0x2c` == `"APPOTECH"` -> SiliconGo
+- bytes `0x24..0x2c` == `"PMAP1234"` / `"FFAP1234"` / `"SMHD4321"` -> Phison
+- bytes `0x24..0x2c` == `"iCreate "` -> iCreate
+- bytes `0x24..0x2c` starts with `3SDSK`, `HAGA`, `5SDSK`, `6SDS`, `FSDSK`,
+  `TREKDSK`, `TESTK`, `HSDSK`, `HAGIWARA`, or `disk2go` -> SSS
+- bytes `0x24..0x2c` starts with `UTFF`, `Utff`, or `ITEu` -> ITE
+
+Do not add controller-specific detection hacks or rely on USB/product strings.
+Alcor remains the final fallback when no signature matches.
+
+SMI (SM3265AB and SM3267AE hardware-validated): the call-1 compact model at
+`0x4d` selects the fallback `F0 2A` -> `F0 06` path; call-3 `0x190` gives the
+version. In the call-4 `SM326x` layout, repeated CE slots collapse to one
+displayed 6-byte ID, erased `FFFF` suffix slots are ignored, CE count counts
 matching masked slots, and channel factor 1 renders as `nCE/Single Channel`.
 Controller display is `<model> - <version>`. Flash DB parts with duplicate CE
 counts resolve to the last matching part; SuperSpeed `bMaxPower` is in 8 mA
 units.
+
+**Capacity rule:** NAND capacity is `per-chip capacity from flash-ID table ×
+CE count × channel factor`; never use SCSI `READ CAPACITY` as flash capacity.
+Reported capacity is diagnostic-only for fake-drive detection; unknown NAND
+capacity renders as `Unknown`.
 
 ## Alcor vendor detection protocol (implement in core)
 
@@ -248,8 +267,8 @@ vendor commands are 512-byte data-IN, CDB transferred as given):
      `0xFF` and not all `0x00` (this device: block0 `98 de 94 93 76 50` valid,
      blocks 1..7 begin `ff ff ff ff ff ff`).
    - Flash ID code string = uppercase hex of the 6 bytes (e.g.
-     `98DE94937650`). Number of valid blocks = `ce_count`; if 1 use
-     `1CE/Single Channel`; if >1 use `{n}CE/Multi Channel`.
+     `98DE94937650`). Number of valid blocks = `ce_count`; single-channel
+     labels are `{n}CE/Single Channel` (dual-channel `{n}CE/Dual Channel`).
    - For each valid flash ID, look up its first 8 uppercase hex chars in the
      database flash table. If found:
      - choose part whose parsed CE count equals valid-block count, else first part;
@@ -257,9 +276,11 @@ vendor commands are 512-byte data-IN, CDB transferred as given):
      - `flash_vendor` from first byte of flash ID: at minimum `0x98 => KIOXIA`;
        include common IDs (`0x2C=>Micron`, `0xAD=>SK hynix`, `0xEC=>Samsung`,
        `0x45=>SanDisk`, `0x89=>Intel`) else omit/`Unknown`.
-     - Capacity: include a small hint table for known ChipGenius observations:
-       flash prefix `98DE9493` => `8GB`. Otherwise use READ CAPACITY reported
-       capacity formatted (e.g. `3.75 GiB`); if no capacity available omit or `Unknown`.
+     - Capacity: derive from NAND info only using a per-chip flash-ID capacity
+       table multiplied by CE count and channel factor (e.g.
+       `98DE9493` => 8 GiB/chip, `98D7A032` => 4 GiB/chip,
+       `2CA40832` => 32 GiB/chip). NEVER use READ CAPACITY reported capacity;
+       unknown NAND capacity renders as `Unknown`.
    - If vendor commands fail, still produce descriptor/INQUIRY/database report and
      record the vendor probe error; do not fail the whole `info` command.
    - Controller vendor for Alcor is `Alcor Micro`; Controller Part-Number display

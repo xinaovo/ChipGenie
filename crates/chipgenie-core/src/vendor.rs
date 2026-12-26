@@ -131,6 +131,63 @@ impl VendorFamily {
         }
     }
 
+    /// Detect a vendor family from ChipGenius's extended SCSI INQUIRY response.
+    ///
+    /// This mirrors the original hint detector at VA `0x4b74cb`: the probe
+    /// requests a 0x4f-byte INQUIRY and checks controller signature bytes at
+    /// fixed offsets instead of relying on VID/PID, controller models, or
+    /// product strings.
+    pub fn detect_from_extended_inquiry(response: &[u8]) -> Self {
+        let bytes = |offset: usize, len: usize| response.get(offset..offset + len);
+
+        // SMI places "smi" at bytes 5..8 and/or 0x35..0x38.
+        if bytes(5, 3) == Some(b"smi") || bytes(0x35, 3) == Some(b"smi") {
+            return VendorFamily::Smi;
+        }
+
+        // BW/IS918-style 5-byte device signatures at 0x28..0x2d.
+        if let Some(code5) = bytes(0x28, 5) {
+            if code5 == b"SPECF" || code5 == b"BWSE1" || code5 == b"BWSE2" {
+                return VendorFamily::Is918;
+            }
+        }
+
+        if let Some(code8) = bytes(0x24, 8) {
+            if code8 == b"APPOTECH" {
+                return VendorFamily::SiliconGo;
+            }
+            if code8 == b"PMAP1234" || code8 == b"FFAP1234" || code8 == b"SMHD4321" {
+                return VendorFamily::Phison;
+            }
+            if code8 == b"iCreate " {
+                return VendorFamily::ICreate;
+            }
+            for prefix in [
+                b"3SDSK".as_slice(),
+                b"HAGA",
+                b"5SDSK",
+                b"6SDS",
+                b"FSDSK",
+                b"TREKDSK",
+                b"TESTK",
+                b"HSDSK",
+                b"HAGIWARA",
+                b"disk2go",
+            ] {
+                if code8.starts_with(prefix) {
+                    return VendorFamily::Sss;
+                }
+            }
+            for prefix in [b"UTFF".as_slice(), b"Utff", b"ITEu"] {
+                if code8.starts_with(prefix) {
+                    return VendorFamily::Ite;
+                }
+            }
+        }
+
+        VendorFamily::Unknown
+    }
+
     /// Infer a vendor family from database `chip_vendor` / `chip_model` text.
     pub fn detect_from_database(chip_vendor: &str, chip_model: &str) -> Self {
         let haystack = format!("{} {}", chip_vendor, chip_model).to_lowercase();
@@ -196,4 +253,68 @@ pub struct VendorProbeResult {
     pub ce_count: u32,
     /// Channel multiplier factor (1 = single, 2 = dual).
     pub channel_factor: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn extended_response() -> Vec<u8> {
+        vec![0u8; 0x40]
+    }
+
+    #[test]
+    fn detects_smi_extended_inquiry_signatures() {
+        let mut response = extended_response();
+        response[5..8].copy_from_slice(b"smi");
+        assert_eq!(
+            VendorFamily::detect_from_extended_inquiry(&response),
+            VendorFamily::Smi
+        );
+
+        let mut response = extended_response();
+        response[0x35..0x38].copy_from_slice(b"smi");
+        assert_eq!(
+            VendorFamily::detect_from_extended_inquiry(&response),
+            VendorFamily::Smi
+        );
+    }
+
+    #[test]
+    fn detects_other_chipgenius_extended_inquiry_signatures() {
+        let cases: [(&[usize], &[u8], VendorFamily); 14] = [
+            (&[0x28, 0x2d], b"SPECF", VendorFamily::Is918),
+            (&[0x28, 0x2d], b"BWSE1", VendorFamily::Is918),
+            (&[0x28, 0x2d], b"BWSE2", VendorFamily::Is918),
+            (&[0x24, 0x2c], b"APPOTECH", VendorFamily::SiliconGo),
+            (&[0x24, 0x2c], b"PMAP1234", VendorFamily::Phison),
+            (&[0x24, 0x2c], b"FFAP1234", VendorFamily::Phison),
+            (&[0x24, 0x2c], b"SMHD4321", VendorFamily::Phison),
+            (&[0x24, 0x2c], b"iCreate ", VendorFamily::ICreate),
+            (&[0x24, 0x2c], b"3SDSK001", VendorFamily::Sss),
+            (&[0x24, 0x2c], b"HAGIWARA", VendorFamily::Sss),
+            (&[0x24, 0x2c], b"disk2go!", VendorFamily::Sss),
+            (&[0x24, 0x2c], b"UTFF1234", VendorFamily::Ite),
+            (&[0x24, 0x2c], b"Utff 167", VendorFamily::Ite),
+            (&[0x24, 0x2c], b"ITEu0000", VendorFamily::Ite),
+        ];
+        for (range, value, expected) in cases {
+            let mut response = extended_response();
+            response[range[0]..range[1]].copy_from_slice(value);
+            assert_eq!(
+                VendorFamily::detect_from_extended_inquiry(&response),
+                expected,
+                "signature {:?}",
+                String::from_utf8_lossy(value)
+            );
+        }
+        assert_eq!(
+            VendorFamily::detect_from_extended_inquiry(&extended_response()),
+            VendorFamily::Unknown
+        );
+        assert_eq!(
+            VendorFamily::detect_from_extended_inquiry(&[0u8; 8]),
+            VendorFamily::Unknown
+        );
+    }
 }

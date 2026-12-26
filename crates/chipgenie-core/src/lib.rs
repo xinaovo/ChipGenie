@@ -27,9 +27,10 @@ pub use alcor::{
     AlcorProbe, ALCOR_TOOLS_URL,
 };
 pub use bot::{
-    build_cbw, inquiry_cdb, parse_capacity, parse_csw, parse_inquiry, read_capacity_10_cdb,
-    scsi_inquiry, scsi_read_capacity, scsi_test_unit_ready, test_unit_ready_cdb, Bot, BotError,
-    CapacityInfo, Csw, InquiryInfo,
+    build_cbw, extended_inquiry_cdb, inquiry_cdb, parse_capacity, parse_csw, parse_inquiry,
+    read_capacity_10_cdb, scsi_extended_inquiry, scsi_inquiry, scsi_read_capacity,
+    scsi_test_unit_ready, test_unit_ready_cdb, Bot, BotError, CapacityInfo, Csw, InquiryInfo,
+    EXTENDED_INQUIRY_ALLOCATION, EXTENDED_INQUIRY_LEN,
 };
 pub use chipsbank::{
     parse_chipsbank_flag68_flash, parse_chipsbank_flag74_flash, parse_chipsbank_old_flash,
@@ -52,7 +53,7 @@ pub use phison::{
     PHISON_INFO_LEN,
 };
 pub use probe::{
-    capacity_hint, format_gib, probe_device, probe_device_with_options, DeviceDetails, UsbSpeed,
+    format_gib, nand_capacity_mb, probe_device, probe_device_with_options, DeviceDetails, UsbSpeed,
     VendorProbeSelection,
 };
 pub use report::{

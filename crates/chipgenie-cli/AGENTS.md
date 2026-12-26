@@ -22,3 +22,6 @@ safe async block_on, kernel-driver guard, and top-level error handling.
   `data/chips.toml`, executable-adjacent files, workspace layout, then the
   compile-time embedded database. Explicit invalid `--db` is a hard error.
 - Keep CLI tests/build offline: `cargo test --offline`, `cargo build --offline`.
+- Preserve the distinction between NAND-derived `flash_capacity` / flash line
+  capacity and diagnostic-only SCSI `reported_capacity`; never merge reported
+  capacity into the flash capacity field.

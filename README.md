@@ -19,15 +19,22 @@ Clean-room Rust replacement for ChipGenius (initial CLI version).
   - Phison PS2251 (`06 1D ...`, `06 05`, `06 56`)
   - Chipsbank CBM (`E3`/`EA`/`E6` command families)
   - Silicon Motion SMI (`F0 04`/`F0 20`/`F0 2A`/`F0 06`) — hardware-validated
-    on SM3267AE (090C:1000)
+    on SM3265AB (18A5:0243) and SM3267AE (090C:1000)
   - ITE/IT (`INQUIRY`, `F2`, `FD 10`, `FD 80` loop)
   - Micov/Maxio (`D3` info + `D6` CE loop)
   - Innostor (`INQU`, `NFTL`, `NAND`)
   - SSS/Toshiba (`FF 02`/`FF 07`/reset/retry, CID parsing)
   - Skymedi (`CA` inquiry, register save/update, `C8` flash read)
-  - extensible `VendorFamily`/`VendorProbeResult` framework for more families;
-    when VID/PID is absent from the database, auto mode also checks USB
-    descriptor and SCSI INQUIRY controller strings (e.g. `SMI Corporation`)
+  - extensible `VendorFamily`/`VendorProbeResult` framework for more families
+- Auto vendor detection follows ChipGenius's general algorithm: match the
+  VID/PID database row first, otherwise issue an extended SCSI INQUIRY
+  (`12 00 00 00 4f 00`) and classify controller signatures at fixed response
+  byte offsets (`smi` at `5..8` or `0x35..0x38`, SPECF/BWSE1/BWSE2, APPOTECH,
+  Phison/iCreate/SSS/ITE signatures) instead of controller-specific hacks
+- Flash `Total Capacity` is always derived from NAND info (NAND capacity table
+  × CE count × channel factor), never from SCSI `READ CAPACITY`. Reported
+  capacity is kept separately as diagnostic data for detecting fake-capacity
+  drives; unknown NAND capacity is shown as `Unknown`
 
 ## Why TOML instead of SQLite?
 

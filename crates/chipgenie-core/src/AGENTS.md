@@ -11,9 +11,15 @@ Inherits `../AGENTS.md`.
   builders and response parsers as testable functions.
 - When changing report text or JSON, update the corresponding assertions in
   `report.rs` and `probe.rs` tests and keep CLI output compatible.
-- When changing SMI parsing, remember the hardware-validated SM3267AE rules:
-  duplicate CE slots collapse to one display ID, erased `FFFF` suffix slots are
-  skipped, CE/multiplicity is counted separately, and single-channel labels read
-  `nCE/Single Channel`.
+- When changing SMI parsing, keep the hardware-validated SM3265AB/SM3267AE
+  rules: duplicate CE slots collapse to one display ID, erased `FFFF` suffix
+  slots are skipped, CE/multiplicity is counted separately, controller display
+  is `<model> - <version>`, and single-channel labels read `nCE/Single Channel`.
+- Vendor auto-detection must use `VendorFamily::detect_from_extended_inquiry`
+  (extended INQUIRY CDB `12 00 00 00 4f 00`) and its fixed-offset signature
+  checks; do not add controller-specific detection hacks or string matching.
+- **Capacity rule:** NAND-derived capacity only (`nand_capacity_mb(prefix) *
+  ce_count * channel_factor`); NEVER use SCSI reported capacity in the flash
+  line or flash capacity field.
 - `database.rs` contains the only PyMeta compile-time macro usage; static data
   uses `Cow::Borrowed`, runtime external DB loading uses `Cow::Owned`.

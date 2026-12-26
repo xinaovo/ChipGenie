@@ -98,12 +98,30 @@ pub struct DeviceDetails {
     pub bulk_out_max_packet: Option<usize>,
 }
 
-/// Known ChipGenius flash capacity observations keyed by 8-hex prefix.
-pub fn capacity_hint(prefix: &str) -> Option<&'static str> {
+/// Per-chip (per-CE) NAND capacity in MiB, keyed by 8-hex flash ID prefix.
+///
+/// These values come from ChipGenius's NAND capacity table (`0x423ca7`). The
+/// total capacity is always derived from NAND data (`per_chip * CE * channel`);
+/// it must never fall back to SCSI READ CAPACITY because that is controlled by
+/// the drive firmware and is unreliable when detecting fake-capacity drives.
+pub fn nand_capacity_mb(prefix: &str) -> Option<u64> {
     match prefix {
-        "98DE9493" => Some("8GB"),
-        "98D7A032" => Some("16GB"),
+        "98DE9493" => Some(8 * 1024),
+        "98D7A032" => Some(4 * 1024),
+        "2CA40832" => Some(32 * 1024),
         _ => None,
+    }
+}
+
+fn nand_capacity_display(prefix: &str, ce_count: u32, channel_factor: u32) -> Option<String> {
+    let per_chip_mb = nand_capacity_mb(prefix)?;
+    let ce = ce_count.max(1) as u64;
+    let channels = channel_factor.max(1) as u64;
+    let total_mb = per_chip_mb.checked_mul(ce)?.checked_mul(channels)?;
+    if total_mb % 1024 == 0 {
+        Some(format!("{}GB", total_mb / 1024))
+    } else {
+        Some(format!("{total_mb}MB"))
     }
 }
 
@@ -130,7 +148,6 @@ fn build_flash_info(
     ce_count: u32,
     channel_factor: u32,
     db: Option<&Database>,
-    reported_capacity: Option<&str>,
 ) -> FlashInfo {
     let id_hex = hex_bytes(flash_id);
     let prefix = id_hex.get(..8).unwrap_or(&id_hex).to_string();
@@ -140,10 +157,8 @@ fn build_flash_info(
         .unwrap_or("Unknown")
         .to_string();
     let label = ce_label(ce_count, channel_factor);
-    let capacity = capacity_hint(&prefix)
-        .map(str::to_string)
-        .or_else(|| reported_capacity.map(str::to_string))
-        .unwrap_or_else(|| "Unknown".to_string());
+    let capacity = nand_capacity_display(&prefix, ce_count, channel_factor);
+    let capacity_display = capacity.as_deref().unwrap_or("Unknown");
 
     let entry = db.and_then(|database| database.lookup_flash(&id_hex));
     if let Some(entry) = entry {
@@ -151,7 +166,7 @@ fn build_flash_info(
         let part_number = part.map(|part| part.part_number.to_string());
         let part_display = part_number.as_deref().unwrap_or("Unknown");
         let line = format!(
-            "{id_hex} - {vendor} {part_display} - {label} [{}-{}] -> Total Capacity = {capacity}",
+            "{id_hex} - {vendor} {part_display} - {label} [{}-{}] -> Total Capacity = {capacity_display}",
             entry.kind, entry.page_size
         );
         FlashInfo {
@@ -163,12 +178,12 @@ fn build_flash_info(
             ce_label: label,
             kind: Some(entry.kind.to_string()),
             page_size: Some(entry.page_size.to_string()),
-            capacity: Some(capacity),
+            capacity,
             database_matched: true,
             line,
         }
     } else {
-        let line = format!("{id_hex} - {vendor} - {label} -> Total Capacity = {capacity}");
+        let line = format!("{id_hex} - {vendor} - {label} -> Total Capacity = {capacity_display}");
         FlashInfo {
             flash_id: id_hex,
             prefix,
@@ -178,7 +193,7 @@ fn build_flash_info(
             ce_label: label,
             kind: None,
             page_size: None,
-            capacity: Some(capacity),
+            capacity,
             database_matched: false,
             line,
         }
@@ -195,28 +210,6 @@ pub enum VendorProbeSelection {
     None,
     /// Force a specific vendor probe.
     Family(VendorFamily),
-}
-
-fn detect_family_from_strings(
-    details: &DeviceDetails,
-    inquiry: Option<&InquiryInfo>,
-) -> VendorFamily {
-    let mut text = String::new();
-    for value in [
-        details.usb_manufacturer.as_deref(),
-        details.usb_product.as_deref(),
-        inquiry.map(|info| info.vendor.as_str()),
-        inquiry.map(|info| info.product.as_str()),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if !text.is_empty() {
-            text.push(' ');
-        }
-        text.push_str(value);
-    }
-    VendorFamily::detect_from_database(&text, "")
 }
 
 /// Probe a device and assemble the full report.
@@ -260,14 +253,7 @@ pub async fn probe_device_with_options<T: UsbTransport>(
         .unwrap_or(VendorFamily::Unknown);
     let mut selected_family = match selection {
         VendorProbeSelection::Auto if db_family != VendorFamily::Unknown => db_family,
-        VendorProbeSelection::Auto => {
-            let hint = detect_family_from_strings(details, None);
-            if hint != VendorFamily::Unknown {
-                hint
-            } else {
-                VendorFamily::Alcor
-            }
-        }
+        VendorProbeSelection::Auto => VendorFamily::Alcor,
         VendorProbeSelection::None => VendorFamily::Unknown,
         VendorProbeSelection::Family(family) => family,
     };
@@ -284,9 +270,13 @@ pub async fn probe_device_with_options<T: UsbTransport>(
             Err(err) => scsi_errors.push(format!("READ CAPACITY: {err}")),
         }
         if selection == VendorProbeSelection::Auto && db_family == VendorFamily::Unknown {
-            let hint = detect_family_from_strings(details, inquiry.as_ref());
-            if hint != VendorFamily::Unknown {
-                selected_family = hint;
+            if let Ok(response) =
+                crate::bot::scsi_extended_inquiry(&mut bot, transport, ep_out, ep_in).await
+            {
+                let detected = VendorFamily::detect_from_extended_inquiry(&response);
+                if detected != VendorFamily::Unknown {
+                    selected_family = detected;
+                }
             }
         }
         if selection != VendorProbeSelection::None && details.interface_class == 0x08 {
@@ -545,7 +535,6 @@ pub async fn probe_device_with_options<T: UsbTransport>(
     };
 
     let reported_capacity = capacity.map(|cap| format_gib(cap.capacity_bytes));
-    let reported_capacity_str = reported_capacity.as_deref();
 
     let mut flashes = Vec::new();
     let mut controller_vendor = None;
@@ -571,7 +560,6 @@ pub async fn probe_device_with_options<T: UsbTransport>(
                 ce_count,
                 result.channel_factor,
                 db,
-                reported_capacity_str,
             ));
         }
     } else if selection != VendorProbeSelection::None {
@@ -799,6 +787,7 @@ parts = [{ ce = 1, part = "TC58TEG6DDLTA00" }, { ce = 2, part = "TH58TEG7DDLBA4C
         flash: Vec<u8>,
         fail_vendor: bool,
         smi_sm3267: bool,
+        smi_sm3265: bool,
     }
 
     impl MockTransport {
@@ -809,7 +798,15 @@ parts = [{ ce = 1, part = "TC58TEG6DDLTA00" }, { ce = 2, part = "TH58TEG7DDLBA4C
                 flash: flash_response(),
                 fail_vendor: false,
                 smi_sm3267: false,
+                smi_sm3265: false,
             }
+        }
+
+        fn smi_extended_inquiry() -> Vec<u8> {
+            let mut data = vec![0u8; crate::bot::EXTENDED_INQUIRY_LEN];
+            data[5..8].copy_from_slice(b"smi");
+            data[0x35..0x38].copy_from_slice(b"smi");
+            data
         }
 
         fn smi_sm3267_call1() -> Vec<u8> {
@@ -835,10 +832,37 @@ parts = [{ ce = 1, part = "TC58TEG6DDLTA00" }, { ce = 2, part = "TH58TEG7DDLBA4C
             data
         }
 
+        fn smi_sm3265_call1() -> Vec<u8> {
+            let mut data = vec![0u8; 512];
+            data[0x4D..0x4D + 8].copy_from_slice(b"SM3265AB");
+            data
+        }
+
+        fn smi_sm3265_call3() -> Vec<u8> {
+            let mut data = vec![0u8; 512];
+            data[0x190..0x190 + 14].copy_from_slice(b"ISP 210224-C01");
+            data[0x1AE..0x1AE + 8].copy_from_slice(b"SM3265AB");
+            data
+        }
+
+        fn smi_sm3265_call4() -> Vec<u8> {
+            let mut data = vec![0u8; 512];
+            data[0x30..0x36].copy_from_slice(&[0x2C, 0xA4, 0x08, 0x32, 0xA1, 0x04]);
+            data
+        }
+
         fn smi_inquiry() -> Vec<u8> {
             let mut data = vec![0u8; 36];
             data[8..16].copy_from_slice(b"SMI     ");
             data[16..32].copy_from_slice(b"USB DISK        ");
+            data[32..36].copy_from_slice(b"1100");
+            data
+        }
+
+        fn smi_sm3265_inquiry() -> Vec<u8> {
+            let mut data = vec![0u8; 36];
+            data[8..16].copy_from_slice(b"Verbatim");
+            data[16..32].copy_from_slice(b"STORE N GO      ");
             data[32..36].copy_from_slice(b"1100");
             data
         }
@@ -850,6 +874,14 @@ parts = [{ ce = 1, part = "TC58TEG6DDLTA00" }, { ce = 2, part = "TH58TEG7DDLBA4C
                 let mut data = vec![0u8; 0xB4];
                 data[0x24..0x34].copy_from_slice(b"Utff 167 311 1.0");
                 return (data, 0);
+            }
+            if cdb.first() == Some(&0x12)
+                && cdb.get(4) == Some(&crate::bot::EXTENDED_INQUIRY_ALLOCATION)
+            {
+                if self.smi_sm3267 || self.smi_sm3265 {
+                    return (Self::smi_extended_inquiry(), 0);
+                }
+                return (Vec::new(), 1);
             }
             if cdb.first() == Some(&0xFC) {
                 if cdb.get(12..16) == Some(b"INQU") {
@@ -878,6 +910,7 @@ parts = [{ ce = 1, part = "TC58TEG6DDLTA00" }, { ce = 2, part = "TH58TEG7DDLBA4C
             match (cdb.first().copied(), cdb.get(1).copied()) {
                 (Some(0x00), _) => (Vec::new(), 0),
                 (Some(0x12), _) if self.smi_sm3267 => (Self::smi_inquiry(), 0),
+                (Some(0x12), _) if self.smi_sm3265 => (Self::smi_sm3265_inquiry(), 0),
                 (Some(0x12), _) => (inquiry_response(), 0),
                 (Some(0x25), _) => (capacity_response(), 0),
                 (Some(0x9A), _) => {
@@ -945,6 +978,7 @@ parts = [{ ce = 1, part = "TC58TEG6DDLTA00" }, { ce = 2, part = "TH58TEG7DDLBA4C
                     (data, 0)
                 }
                 (Some(0xF0), Some(0x04)) if self.smi_sm3267 => (Self::smi_sm3267_call1(), 0),
+                (Some(0xF0), Some(0x04)) if self.smi_sm3265 => (Self::smi_sm3265_call1(), 0),
                 (Some(0xF0), Some(0x04)) => {
                     let mut data = vec![0u8; 512];
                     let model = b"SM3257AA";
@@ -954,7 +988,9 @@ parts = [{ ce = 1, part = "TC58TEG6DDLTA00" }, { ce = 2, part = "TH58TEG7DDLBA4C
                     (data, 0)
                 }
                 (Some(0xF0), Some(0x2A)) if self.smi_sm3267 => (Self::smi_sm3267_call3(), 0),
+                (Some(0xF0), Some(0x2A)) if self.smi_sm3265 => (Self::smi_sm3265_call3(), 0),
                 (Some(0xF0), Some(0x06)) if self.smi_sm3267 => (Self::smi_sm3267_call4(), 0),
+                (Some(0xF0), Some(0x06)) if self.smi_sm3265 => (Self::smi_sm3265_call4(), 0),
                 (Some(0xF0), Some(0x20)) => {
                     let mut data = vec![0u8; 512];
                     data[0x20] = 0x2C;
@@ -1161,16 +1197,16 @@ parts = [{ ce = 1, part = "TC58TEG6DDLTA00" }, { ce = 2, part = "TH58TEG7DDLBA4C
         );
         assert_eq!(
             report.flashes[0].line,
-            "98DE94937650 - KIOXIA TH58TEG7DDLBA4C - 2CE/Single Channel [MLC-16K] -> Total Capacity = 8GB"
+            "98DE94937650 - KIOXIA TH58TEG7DDLBA4C - 2CE/Single Channel [MLC-16K] -> Total Capacity = 16GB"
         );
         assert_eq!(report.flashes[1].flash_id, "98DE94937651");
     }
 
     #[test]
-    fn missing_database_uses_reported_capacity_fallback() {
+    fn missing_database_never_uses_reported_capacity_for_flash_capacity() {
         let mut mock = MockTransport::new();
         let mut flash = flash_response();
-        // A Micron-prefixed ID with no capacity hint.
+        // A Micron-prefixed ID with no NAND capacity-table entry.
         flash[..6].copy_from_slice(&[0x2C, 0x64, 0x44, 0xB3, 0xAA, 0x55]);
         mock.flash = flash;
         let report = block_on(probe_device(&mut mock, &sample_details(), None, true));
@@ -1180,10 +1216,12 @@ parts = [{ ce = 1, part = "TC58TEG6DDLTA00" }, { ce = 2, part = "TH58TEG7DDLBA4C
         assert_eq!(report.flash_id.as_deref(), Some("2C6444B3AA55"));
         assert_eq!(report.flash_vendor.as_deref(), Some("Micron"));
         assert!(report.flash_part_number.is_none());
-        assert_eq!(report.flash_capacity.as_deref(), Some("3.75 GiB"));
+        // Reported capacity stays diagnostic-only; it must never fill NAND capacity.
+        assert_eq!(report.reported_capacity.as_deref(), Some("3.75 GiB"));
+        assert!(report.flash_capacity.is_none());
         assert_eq!(
             report.flash_line.as_deref(),
-            Some("2C6444B3AA55 - Micron - 1CE/Single Channel -> Total Capacity = 3.75 GiB")
+            Some("2C6444B3AA55 - Micron - 1CE/Single Channel -> Total Capacity = Unknown")
         );
     }
 
@@ -1199,9 +1237,23 @@ parts = [{ ce = 1, part = "TC58TEG6DDLTA00" }, { ce = 2, part = "TH58TEG7DDLBA4C
 
     #[test]
     fn capacity_hint_and_gib_format() {
-        assert_eq!(capacity_hint("98DE9493"), Some("8GB"));
-        assert_eq!(capacity_hint("98D7A032"), Some("16GB"));
-        assert_eq!(capacity_hint("2C6444B3"), None);
+        assert_eq!(nand_capacity_mb("98DE9493"), Some(8 * 1024));
+        assert_eq!(nand_capacity_mb("98D7A032"), Some(4 * 1024));
+        assert_eq!(nand_capacity_mb("2CA40832"), Some(32 * 1024));
+        assert_eq!(nand_capacity_mb("2C6444B3"), None);
+        assert_eq!(
+            nand_capacity_display("98D7A032", 4, 1).as_deref(),
+            Some("16GB")
+        );
+        assert_eq!(
+            nand_capacity_display("98DE9493", 2, 1).as_deref(),
+            Some("16GB")
+        );
+        assert_eq!(
+            nand_capacity_display("2CA40832", 1, 1).as_deref(),
+            Some("32GB")
+        );
+        assert_eq!(nand_capacity_display("2C6444B3", 1, 1), None);
         assert_eq!(format_gib(4_027_580_416), "3.75 GiB");
         assert_eq!(UsbSpeed::High.label(), "High Speed");
         assert_eq!(UsbSpeed::SuperSpeed.label(), "SuperSpeed");
@@ -1320,7 +1372,7 @@ parts = [{ ce = 1, part = "29F64G08CBAAA" }]
     }
 
     #[test]
-    fn sm3267ae_auto_detects_from_strings_and_matches_reference_report() {
+    fn sm3267ae_auto_detects_from_extended_inquiry_and_matches_reference_report() {
         let db = Database::embedded();
         let mut details = sample_details();
         details.vendor_id = 0x090C;
@@ -1380,6 +1432,7 @@ parts = [{ ce = 1, part = "29F64G08CBAAA" }]
             vec![
                 vec![0x12, 0, 0, 0, 36, 0],
                 vec![0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                crate::bot::extended_inquiry_cdb().to_vec(),
                 crate::smi::SMI_CMD_1.to_vec(),
                 crate::smi::SMI_CMD_3.to_vec(),
                 crate::smi::SMI_CMD_4.to_vec()
@@ -1392,6 +1445,84 @@ parts = [{ ce = 1, part = "29F64G08CBAAA" }]
             "Flash ID code:      98D7A03276D6 - KIOXIA TH58TEG7H2HBASC - 4CE/Single Channel [SLC-8K] -> Total Capacity = 16GB\n"
         ));
         assert!(text.contains("Tools on web:       http://dl.mydigit.net/special/up/smi.html\n"));
+    }
+
+    #[test]
+    fn sm3265ab_auto_detects_smi_from_extended_inquiry_and_reports_nand_capacity() {
+        let db = Database::embedded();
+        let mut details = sample_details();
+        details.vendor_id = 0x18A5;
+        details.product_id = 0x0243;
+        details.usb_version = 0x0310;
+        details.device_version = 0x1100;
+        details.speed = Some(UsbSpeed::SuperSpeed);
+        details.usb_manufacturer = Some("Verbatim".into());
+        details.usb_product = Some("STORE N GO".into());
+        details.usb_serial = Some("04175355000771".into());
+        details.max_power_raw = Some(63);
+        let mut mock = MockTransport::new();
+        mock.smi_sm3265 = true;
+        let report = block_on(probe_device(&mut mock, &details, Some(&db), true));
+
+        assert_eq!(
+            report.description,
+            "USB Mass Storage Device(Verbatim STORE N GO)"
+        );
+        assert_eq!(report.protocol_version, "3.16");
+        assert_eq!(report.max_current_ma, Some(504));
+        assert_eq!(report.device_vendor, "Verbatim");
+        assert_eq!(report.device_name, "STORE N GO");
+        assert_eq!(report.manufacturer.as_deref(), Some("Verbatim"));
+        assert_eq!(report.product_model.as_deref(), Some("STORE N GO"));
+        assert_eq!(report.vendor_family.as_deref(), Some("smi"));
+        assert_eq!(report.controller_vendor.as_deref(), Some("SMI"));
+        assert_eq!(report.controller_part.as_deref(), Some("SM3265AB"));
+        assert_eq!(
+            report.controller_part_number.as_deref(),
+            Some("SM3265AB - ISP 210224-C01")
+        );
+        assert_eq!(report.firmware.as_deref(), Some("ISP 210224-C01"));
+        assert_eq!(report.flash_id.as_deref(), Some("2CA40832A104"));
+        assert_eq!(report.flash_vendor.as_deref(), Some("Micron"));
+        assert_eq!(
+            report.flash_part_number.as_deref(),
+            Some("MT29F256G08EBHAF")
+        );
+        assert_eq!(report.flash_ce_label.as_deref(), Some("1CE/Single Channel"));
+        assert_eq!(report.flash_kind.as_deref(), Some("TLC"));
+        assert_eq!(report.flash_page_size.as_deref(), Some("16K"));
+        assert_eq!(report.flash_capacity.as_deref(), Some("32GB"));
+        assert_eq!(report.flashes.len(), 1);
+        assert_eq!(
+            report.flash_line.as_deref(),
+            Some("2CA40832A104 - Micron MT29F256G08EBHAF - 1CE/Single Channel [TLC-16K] -> Total Capacity = 32GB")
+        );
+        // Reported capacity remains separate diagnostics and is not used for the
+        // NAND-derived Total Capacity line.
+        assert_eq!(report.reported_capacity.as_deref(), Some("3.75 GiB"));
+        assert!(!report.database_matched);
+        assert_eq!(
+            report.tools_url.as_deref(),
+            Some("http://dl.mydigit.net/special/up/smi.html")
+        );
+        assert!(report.vendor_probe_error.is_none());
+        assert_eq!(
+            mock.commands,
+            vec![
+                vec![0x12, 0, 0, 0, 36, 0],
+                vec![0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                crate::bot::extended_inquiry_cdb().to_vec(),
+                crate::smi::SMI_CMD_1.to_vec(),
+                crate::smi::SMI_CMD_3.to_vec(),
+                crate::smi::SMI_CMD_4.to_vec()
+            ]
+        );
+
+        let text = render_report_text(&report);
+        assert!(text.contains("Controller Part-Number: SM3265AB - ISP 210224-C01\n"));
+        assert!(text.contains(
+            "Flash ID code:      2CA40832A104 - Micron MT29F256G08EBHAF - 1CE/Single Channel [TLC-16K] -> Total Capacity = 32GB\n"
+        ));
     }
 
     #[test]

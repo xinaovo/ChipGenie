@@ -24,7 +24,8 @@ pub struct FlashInfo {
     pub kind: Option<String>,
     /// Page size from the database, e.g. `16K`.
     pub page_size: Option<String>,
-    /// Capacity display string, e.g. `8GB` or `3.75 GiB`.
+    /// NAND-derived capacity display string, e.g. `8GB` or `16GB`; `None` when unknown.
+    /// Never populated from SCSI READ CAPACITY.
     pub capacity: Option<String>,
     /// Whether a database row matched the flash prefix.
     pub database_matched: bool,
@@ -103,16 +104,16 @@ pub struct DeviceReport {
     /// Convenience copy of the first flash page size.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flash_page_size: Option<String>,
-    /// Convenience copy of the first flash capacity.
+    /// Convenience copy of the first NAND-derived flash capacity.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flash_capacity: Option<String>,
     /// Convenience copy of the first formatted flash line.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flash_line: Option<String>,
-    /// SCSI READ CAPACITY(10) total bytes.
+    /// SCSI READ CAPACITY(10) total bytes (diagnostic only; never used as NAND capacity).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reported_capacity_bytes: Option<u64>,
-    /// SCSI READ CAPACITY(10) formatted as GiB (e.g. `3.75 GiB`).
+    /// SCSI READ CAPACITY(10) formatted as GiB (e.g. `3.75 GiB`), diagnostic only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reported_capacity: Option<String>,
     /// Whether a USB VID/PID row matched the database.

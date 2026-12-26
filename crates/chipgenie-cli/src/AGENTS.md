@@ -13,3 +13,5 @@ Inherits `../AGENTS.md`.
   testing and preserve RAII driver detach/reattach behaviour.
 - Do not change human-output labels or JSON field names without updating
   `chipgenie-core` report code, tests, and docs.
+- Do not derive or overwrite flash capacity from SCSI reported capacity in the
+  CLI; core owns NAND-derived capacity, and reported capacity stays diagnostic.
