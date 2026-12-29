@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 description = "CLI and nusb transport for ChipGenie"
 
+[lints]
+workspace = true
+
 [[bin]]
 name = "chipgenie"
 path = "src/main.rs"

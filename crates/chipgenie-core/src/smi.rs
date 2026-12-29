@@ -118,8 +118,8 @@ fn fallback_model(resp: &[u8]) -> String {
         return String::new();
     };
     let mut out = String::new();
-    for idx in start..=0x5B.min(resp.len().saturating_sub(1)) {
-        let b = resp[idx];
+    let end = 0x5B.min(resp.len().saturating_sub(1));
+    for &b in resp.iter().take(end + 1).skip(start) {
         if b == 0 || b == b' ' {
             break;
         }

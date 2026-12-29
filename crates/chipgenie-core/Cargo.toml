@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 description = "Transport-agnostic protocol, database and rendering core for ChipGenie"
 
+[lints]
+workspace = true
+
 [lib]
 doctest = false
 

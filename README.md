@@ -85,6 +85,14 @@ cargo build --offline --no-default-features -p chipgenie-cli
 cargo test --offline --no-default-features --workspace
 ```
 
+Lint with Clippy (workspace lints enforce `unsafe_code = "forbid"` and `clippy::all`):
+
+```bash
+cd ChipGenie
+cargo clippy --offline --workspace --all-targets -- -D warnings
+cargo clippy --offline --workspace --all-targets --no-default-features -- -D warnings
+```
+
 Binary: `ChipGenie/target/debug/chipgenie`
 
 ## Database

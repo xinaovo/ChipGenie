@@ -1396,7 +1396,7 @@ parts = [{ ce = 1, part = "TC58TEG6DDLTA00" }, { ce = 2, part = "TH58TEG7DDLBA4C
     }
 
     fn block_on<F: std::future::Future>(future: F) -> F::Output {
-        let mut future = Box::pin(future);
+        let mut future = std::pin::pin!(future);
         let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
         match future.as_mut().poll(&mut cx) {
             std::task::Poll::Ready(value) => value,

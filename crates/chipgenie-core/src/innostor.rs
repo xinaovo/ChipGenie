@@ -357,11 +357,9 @@ pub fn parse_innostor_nand_response(
     let a1_first = a1_ids[0].ok_or(InnostorError::InvalidNandResponse)?;
     let first_masked = be32_from_bytes(a1_first) & 0x00FF_0000;
     let mut ce_count = 1u32;
-    for slot in 1..slot_count.min(4) {
-        if let Some(id) = a1_ids[slot] {
-            if (be32_from_bytes(id) & 0x00FF_0000) == first_masked {
-                ce_count += 1;
-            }
+    for id in a1_ids.iter().take(slot_count.min(4)).skip(1).flatten() {
+        if (be32_from_bytes(*id) & 0x00FF_0000) == first_masked {
+            ce_count += 1;
         }
     }
     let channel_factor = if let Some(a2) = a2_ids[0] {

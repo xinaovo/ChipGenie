@@ -215,7 +215,7 @@ pub fn parse_alcor_flash_response(resp: &[u8]) -> Result<Vec<[u8; 6]>, AlcorErro
         });
     }
     let mut ids = Vec::new();
-    for block in resp[..ALCOR_RESPONSE_LEN].chunks_exact(16) {
+    for block in resp[..ALCOR_RESPONSE_LEN].as_chunks::<16>().0 {
         let candidate = &block[..6];
         let all_ff = candidate.iter().all(|byte| *byte == 0xFF);
         let all_00 = candidate.iter().all(|byte| *byte == 0x00);
