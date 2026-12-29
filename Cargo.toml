@@ -1,7 +1,11 @@
 [workspace]
 members = [
     "crates/chipgenie-core",
+    "crates/chipgenie-nusb",
     "crates/chipgenie-cli",
+    "crates/chipgenie-ui",
+    "crates/chipgenie-desktop",
+    "crates/chipgenie-web",
 ]
 resolver = "2"
 

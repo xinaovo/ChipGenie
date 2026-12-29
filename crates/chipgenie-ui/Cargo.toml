@@ -1,0 +1,13 @@
+[package]
+name = "chipgenie-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared GPUI interface for ChipGenie desktop and web"
+
+[lints]
+workspace = true
+
+[dependencies]
+chipgenie-core = { path = "../chipgenie-core", default-features = false }
+gpui = { version = "=0.3.0", default-features = false }

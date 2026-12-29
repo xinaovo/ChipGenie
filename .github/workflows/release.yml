@@ -1,0 +1,86 @@
+name: Build and Package
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux-appimage:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: clippy
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev libfontconfig1-dev libfreetype6-dev \
+            libvulkan-dev libwayland-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev python3-dev fuse
+      - name: Test and clippy
+        run: |
+          cargo test --workspace --no-default-features
+          cargo clippy --workspace --all-targets --no-default-features -- -D warnings
+      - name: Build Linux AppImage
+        env:
+          NO_EMBEDDED_DB: "1"
+        run: |
+          chmod +x packaging/linux/build_appimage.sh
+          ./packaging/linux/build_appimage.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chipgenie-linux-appdir
+          path: dist/
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - name: Build macOS app bundle
+        env:
+          NO_EMBEDDED_DB: "1"
+        run: |
+          chmod +x packaging/macos/build_app.sh
+          ./packaging/macos/build_app.sh
+          cd dist && zip -r ChipGenie-macos.zip ChipGenie.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chipgenie-macos
+          path: dist/ChipGenie-macos.zip
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - name: Build Windows binary
+        shell: pwsh
+        run: ./packaging/windows/build_windows.ps1 -NoEmbeddedDb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chipgenie-windows
+          path: dist/ChipGenie-windows/
+
+  web:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Install wasm-bindgen-cli
+        run: cargo install wasm-bindgen-cli --locked
+      - name: Build WebAssembly bundle
+        run: |
+          chmod +x packaging/web/build_web.sh
+          ./packaging/web/build_web.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chipgenie-web
+          path: dist/web/

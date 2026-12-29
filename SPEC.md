@@ -10,13 +10,13 @@ files under `RE/sample` / `RE/unpacked`. Implement from this document alone.
 - Rust, no `unsafe` anywhere in our crates: put `#![forbid(unsafe_code)]` in every
   crate root and module root as appropriate. No `unsafe {}`, no raw pointers, no
   `transmute`.
-- USB access must use the `nusb` crate (`=0.2.1` is available in the local cargo
-  cache). Do not shell out to `lsusb`, `sg_raw`, libusb, or use ioctls directly.
-- Use only crates already in the local cargo cache (build with `cargo build --offline`).
-  Available useful crates include: `nusb = "=0.2.1"`, `clap = "=4.5.53"` with
-  `derive`, `serde = "=1.0.230"` with `derive`, `serde_json = "=1.0.157"`,
-  `hex = "=0.4.3"`, `pymeta = "=1.1.0"` (requires CPython >= 3.12 at build time).
-  Do not add dependencies that are not cached.
+- USB access must use the `nusb` crate (`=0.2.1`) in `chipgenie-nusb` (shared
+  by `chipgenie-cli` and `chipgenie-desktop`). Do not shell out to `lsusb`,
+  `sg_raw`, libusb, or use ioctls directly.
+- Build works offline once dependencies are cached (`cargo build --offline`).
+  Desktop UI (`gpui`, `gpui_platform`) and WebAssembly (`wasm-bindgen`,
+  `wasm-bindgen-futures`, `js-sys`, `web-sys`) dependencies are permitted from
+  crates.io for UI/web crates.
 - Architecture must be portable to a future WebUSB backend:
   - Put all pure logic (UTF-8 TOML database parsing, descriptor/INQUIRY
     parsing, USB Bulk-Only Transport framing, vendor protocol parsing, database
@@ -53,9 +53,24 @@ ChipGenie/
       build.rs               # rerun-if-changed for data/chips.toml
       src/lib.rs             # public API + modules
       src/database.rs        # runtime TOML parser + PyMeta compile-time embedding
+    chipgenie-nusb/
+      Cargo.toml
+      src/lib.rs             # shared nusb transport, enumeration, driver guard
     chipgenie-cli/
       Cargo.toml
       src/main.rs            # binary name: chipgenie
+    chipgenie-ui/
+      Cargo.toml
+      src/lib.rs             # shared high-contrast GPUI view
+    chipgenie-desktop/
+      Cargo.toml
+      src/main.rs            # binary name: chipgenie-desktop
+      src/tree.rs            # USB bus/hub/port tree builder
+    chipgenie-web/
+      Cargo.toml
+      src/lib.rs             # WASM entrypoint (reuses chipgenie-ui without tree)
+      src/webusb.rs          # WebUSB UsbTransport + database fetch
+  packaging/                 # Linux AppImage, macOS .app, Windows, Web scripts
   data/chips.toml            # UTF-8 runtime database (converted at compile time)
   scripts/
     convert_wdb_to_toml.py   # offline legacy Chips.wdb -> UTF-8 TOML converter

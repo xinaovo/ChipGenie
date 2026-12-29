@@ -1,0 +1,87 @@
+#![forbid(unsafe_code)]
+//! WebAssembly entrypoint for ChipGenie reusing the shared GPUI UI without the
+//! USB device tree pane.
+
+#[cfg(target_arch = "wasm32")]
+mod webusb;
+
+#[cfg(target_arch = "wasm32")]
+mod app {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use chipgenie_core::Database;
+    use chipgenie_ui::{ChipGenieView, ProbeStatus};
+    use gpui::{App, AppContext, WindowOptions};
+    use wasm_bindgen::prelude::*;
+
+    use crate::webusb;
+
+    #[wasm_bindgen(start)]
+    pub fn start() {
+        gpui_platform::web_init();
+
+        let db: Rc<RefCell<Option<Rc<Database>>>> = Rc::new(RefCell::new(None));
+
+        gpui_platform::single_threaded_web().run(move |cx: &mut App| {
+            let db_for_window = Rc::clone(&db);
+            let opening = cx.open_window(WindowOptions::default(), move |_window, cx| {
+                let entity = cx.new(|_| ChipGenieView::new(false));
+                let db_for_pick = Rc::clone(&db_for_window);
+                let db_for_fetch = Rc::clone(&db_for_window);
+
+                entity.update(cx, |view, cx| {
+                    view.set_on_pick_device(Box::new(move |view, _window, cx| {
+                        view.set_status(ProbeStatus::Probing("WebUSB device".to_string()), cx);
+                        let db_snapshot = db_for_pick.borrow().clone();
+                        cx.spawn(async move |this, cx| {
+                            let result = match webusb::request_usb_device().await {
+                                Ok(device) => {
+                                    webusb::probe_web_device(device, db_snapshot.as_deref()).await
+                                }
+                                Err(err) => Err(err),
+                            };
+                            let _ = this.update(cx, |view, cx| match result {
+                                Ok(report) => {
+                                    view.set_status(ProbeStatus::Ready(Box::new(report)), cx)
+                                }
+                                Err(err) => view.set_status(ProbeStatus::Error(err), cx),
+                            });
+                        })
+                        .detach();
+                    }));
+
+                    cx.spawn(async move |this, cx| {
+                        let result = webusb::fetch_database("./chips.toml").await;
+                        match result {
+                            Ok(loaded) => {
+                                *db_for_fetch.borrow_mut() = Some(Rc::new(loaded));
+                            }
+                            Err(_) => {
+                                let _ = this.update(cx, |view, cx| {
+                                    view.set_notice(
+                                        Some(
+                                            "chips.toml not found; running without database lookup."
+                                                .to_string(),
+                                        ),
+                                        cx,
+                                    );
+                                });
+                            }
+                        }
+                    })
+                    .detach();
+                });
+
+                entity
+            });
+
+            cx.spawn(async move |cx| {
+                if opening.await.is_err() {
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
+        });
+    }
+}

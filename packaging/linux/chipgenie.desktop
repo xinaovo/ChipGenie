@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=ChipGenie
+Comment=Identify USB flash drive controllers and NAND flash chips
+Exec=chipgenie-desktop
+Icon=chipgenie
+Terminal=false
+Categories=Utility;System;HardwareSettings;
+StartupWMClass=chipgenie-desktop

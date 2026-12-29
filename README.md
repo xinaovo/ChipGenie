@@ -1,10 +1,13 @@
 # ChipGenie
 
-Clean-room Rust replacement for ChipGenius (initial CLI version).
+Clean-room Rust replacement for ChipGenius (CLI, GPUI desktop GUI, and WebUSB frontend).
 
 - Pure safe Rust (`#![forbid(unsafe_code)]` in every crate/module root)
-- USB access through `nusb` (`=0.2.1`)
-- Transport-agnostic `chipgenie-core` library designed for a future WebUSB backend
+- USB access through `nusb` (`=0.2.1`) in `chipgenie-nusb` (shared by CLI and desktop)
+- Transport-agnostic `chipgenie-core` library with browser WebUSB backend in `chipgenie-web`
+- Shared high-contrast dark GPUI interface (`chipgenie-ui`): desktop shows a
+  left USB device tree and right device info pane; web reuses the same UI
+  without the device tree pane
 - Distributed database is **UTF-8 TOML** (`data/chips.toml`); ChipGenie's
   parser never reads the original binary/GBK `Chips.wdb` format. An offline
   Python converter handles legacy files and emits UTF-8 TOML
@@ -93,7 +96,42 @@ cargo clippy --offline --workspace --all-targets -- -D warnings
 cargo clippy --offline --workspace --all-targets --no-default-features -- -D warnings
 ```
 
-Binary: `ChipGenie/target/debug/chipgenie`
+Binary: `ChipGenie/target/debug/chipgenie` (CLI) and
+`ChipGenie/target/debug/chipgenie-desktop` (GPUI desktop GUI).
+
+## Desktop GUI & packaging
+
+```bash
+cd ChipGenie
+cargo run -p chipgenie-desktop
+cargo run -p chipgenie-desktop --no-default-features -- --db data/chips.toml
+```
+
+Packaging scripts under `packaging/`:
+
+- **Linux (AppImage):** `./packaging/linux/build_appimage.sh` (prepares
+  `dist/ChipGenie.AppDir` and builds `dist/ChipGenie-*.AppImage` when
+  `appimagetool` is installed).
+- **macOS (`.app`):** `./packaging/macos/build_app.sh` (builds
+  `dist/ChipGenie.app`).
+- **Windows (`.exe`):** `./packaging/windows/build_windows.ps1` (pass
+  `-NoEmbeddedDb` to build without the embedded database).
+
+## Web (WebAssembly + WebUSB)
+
+The web build reuses `chipgenie-ui` with the USB device tree pane disabled and
+fetches `./chips.toml` at runtime (no PyMeta/CPython required).
+
+```bash
+cd ChipGenie
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --locked
+./packaging/web/build_web.sh
+```
+
+Serve `dist/web/` over HTTPS or `http://localhost` in a WebUSB-capable browser
+(Chromium-based). Note that many operating systems restrict WebUSB access to
+active USB mass-storage interfaces.
 
 ## Database
 
@@ -205,18 +243,34 @@ crates/chipgenie-core/
   vendor.rs      # VendorFamily detection, DB-based probe selection, common result type
   probe.rs       # transport-agnostic probing + report assembly
   report.rs      # result structs, human and JSON rendering
+crates/chipgenie-nusb/
+  lib.rs         # shared nusb transport, enumeration, config inspection, driver guard
 crates/chipgenie-cli/
-  main.rs        # clap CLI, nusb backend adapter, safe block_on, driver guard
+  main.rs        # clap CLI frontend
+crates/chipgenie-ui/
+  lib.rs         # shared high-contrast GPUI view (desktop tree + info / web info-only)
+crates/chipgenie-desktop/
+  main.rs        # GPUI desktop app entrypoint
+  tree.rs        # USB bus/hub/port tree builder
+crates/chipgenie-web/
+  lib.rs         # WASM single-threaded GPUI entrypoint
+  webusb.rs      # WebUSB UsbTransport implementation and database fetch
+packaging/
+  linux/         # .desktop entry, icon, AppImage build script
+  macos/         # Info.plist, .app bundle build script
+  windows/       # Windows packaging script
+  web/           # index.html, wasm-bindgen build script
 data/
   chips.toml     # distributed ChipGenie database (TOML, embedded at build time)
 scripts/
   convert_wdb_to_toml.py # offline legacy Chips.wdb -> UTF-8 TOML converter
 ```
 
-Only `chipgenie-cli` knows about `nusb`/OS details. A WebUSB build can depend on
-`chipgenie-core` and implement `UsbTransport` with WebUSB transfer promises;
-protocol framing, TOML database logic, matching, and rendering stay unchanged.
-The embedded/static TOML database is also easy to ship or fetch on the web.
+Only `chipgenie-nusb` (used by `chipgenie-cli` and `chipgenie-desktop`) knows
+about `nusb`/OS USB details. `chipgenie-web` implements `UsbTransport` with
+WebUSB transfer promises and reuses `chipgenie-ui` without the USB device tree
+pane; protocol framing, TOML database logic, matching, and rendering stay
+unchanged.
 
 See `SPEC.md` for the original clean-room behaviour specification and
 `../RE/VENDOR_PROBES.md` for reverse-engineering notes on the vendor protocols.

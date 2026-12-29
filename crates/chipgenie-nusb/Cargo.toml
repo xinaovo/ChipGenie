@@ -1,0 +1,13 @@
+[package]
+name = "chipgenie-nusb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared nusb USB transport and enumeration helpers for ChipGenie CLI and desktop"
+
+[lints]
+workspace = true
+
+[dependencies]
+chipgenie-core = { path = "../chipgenie-core", default-features = false }
+nusb = "=0.2.1"
