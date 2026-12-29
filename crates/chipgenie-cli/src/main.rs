@@ -73,7 +73,7 @@ enum Command {
         no_vendor_probe: bool,
         /// Vendor probe to run: auto, alcor, phison, chipsbank, smi, ite,
         /// innostor, skymedi, sss, micov, silicon-go, icreate, firstchip,
-        /// is918, hy6919, or none.
+        /// is918, netac, asolid, hy6919, or none.
         #[arg(long = "probe-vendor", value_name = "VENDOR", default_value = "auto")]
         probe_vendor: String,
     },
@@ -203,7 +203,39 @@ fn parse_vid_pid(spec: &str) -> Result<(u16, u16), String> {
     Ok((parse_part("VID", vid_str)?, parse_part("PID", pid_str)?))
 }
 
-fn select_device(devices: &[DeviceInfo], selector: Option<&str>) -> Result<DeviceInfo, String> {
+fn parse_usbfs_bus_addr(path: &Path) -> Option<(u32, u8)> {
+    let mut parts = path.components().rev();
+    let addr: u8 = parts.next()?.as_os_str().to_str()?.parse().ok()?;
+    let bus: u32 = parts.next()?.as_os_str().to_str()?.parse().ok()?;
+    Some((bus, addr))
+}
+
+fn select_device(
+    devices: &[DeviceInfo],
+    selector: Option<&str>,
+    usbfs_node: Option<&Path>,
+) -> Result<DeviceInfo, String> {
+    if let Some(node) = usbfs_node {
+        if let Some((bus, addr)) = parse_usbfs_bus_addr(node) {
+            if let Some(found) = devices.iter().find(|info| {
+                let info_bus = info.bus_id().parse::<u32>().ok();
+                info_bus == Some(bus) && info.device_address() == addr
+            }) {
+                if let Some(spec) = selector {
+                    let (vid, pid) = parse_vid_pid(spec)?;
+                    if found.vendor_id() != vid || found.product_id() != pid {
+                        return Err(format!(
+                            "USB device node {} is {:04X}:{:04X}, does not match --device {vid:04X}:{pid:04X}",
+                            node.display(),
+                            found.vendor_id(),
+                            found.product_id()
+                        ));
+                    }
+                }
+                return Ok(found.clone());
+            }
+        }
+    }
     if let Some(spec) = selector {
         let (vid, pid) = parse_vid_pid(spec)?;
         return devices
@@ -664,7 +696,7 @@ fn cmd_info(
         .wait()
         .map_err(|err| format!("failed to enumerate USB devices: {err}"))?
         .collect();
-    let target = select_device(&devices, device_selector)?;
+    let target = select_device(&devices, device_selector, linux_usbfs_node)?;
     let probe_selection = parse_vendor_selection(no_vendor_probe, probe_vendor)?;
     let (db, warning) = load_database(db_path)?;
     if let Some(warning) = warning {

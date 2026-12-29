@@ -127,16 +127,15 @@ Product Revision: 8.07
 Controller Vendor: Alcor Micro
 Controller Part-Number: AU6989SN-GTA [EF01] - F/W FA00
 Flash ID code:      98DE94937650 - KIOXIA TC58TEG6DDLTA00 - 1CE/Single Channel [MLC-16K] -> Total Capacity = 8GB
-
-Tools on web:       http://dl.mydigit.net/special/up/alcor.html
 ```
 
 Notes:
 - Keep the spelling `Protocal Version` to match the reference output (or emit both
   in JSON as `protocol_version`).
 - `Device Type` from USB interface class: class 8 => `Mass Storage Device`.
-- `Protocal Version`: format bcdUSB as `{major}.{minor:02}` where major=bcd>>8,
-  minor=bcd&0xff (0x0200 => `2.00`). `Current Speed`: nusb `Speed` mapped to
+- `Protocal Version`: format BCD `bcdUSB` as `{major:x}.{minor:02x}` where
+  major=bcd>>8, minor=bcd&0xff (`0x0200` => `2.00`, `0x0210` => `2.10`,
+  `0x0310` => `3.10`). `Current Speed`: nusb `Speed` mapped to
   `Low Speed` / `Full Speed` / `High Speed` / `SuperSpeed` / `SuperSpeedPlus`.
 - `Device Vendor`/`Device Name`/`Device Revision`: USB descriptor manufacturer
   string, product string, and `bcdDevice` as 4 uppercase hex digits (`0101`).
@@ -144,9 +143,8 @@ Notes:
   response (vendor bytes 8..16, product bytes 16..32, revision bytes 32..36,
   trimmed of spaces/NULs).
 - Description can be `USB Mass Storage Device(<INQUIRY product>)`.
-- If database row matching VID/PID provides a URL (exact row preferred over `*`
-  PID wildcard), show it as `Tools on web:`. For Alcor-detected devices, fall back
-  to `http://dl.mydigit.net/special/up/alcor.html` to match reference output.
+- The legacy `Tools on web` URL column (`dl.mydigit.*`) is intentionally omitted
+  from reports and ignored by `convert_wdb_to_toml.py`.
 - Include `Reported Capacity` from SCSI READ CAPACITY(10) in JSON and optionally
   in human output as diagnostic data only. For the ChipGenius-style
   `Total Capacity` in the flash line, ALWAYS derive capacity from NAND info
@@ -216,23 +214,28 @@ Implement pure CBW builder / CSW parser and an async helper:
 
 ## Vendor selection notes
 
-Auto mode picks the vendor probe from the matched VID/PID database row first.
-If the row is missing or its vendor is unknown, it runs ChipGenius's general
-vendor hint detector (`0x4b74cb`): send SCSI INQUIRY with CDB
-`[0x12, 0, 0, 0, 0x4f, 0]` / 0x80-byte data-in, then classify fixed response
-byte offsets:
+Auto mode replicates ChipGenius's dispatcher order (`0x4a2bc9..0x4a89bd`):
 
-- bytes `5..8` or `0x35..0x38` == `"smi"` -> SMI
-- bytes `0x28..0x2d` == `"SPECF"` / `"BWSE1"` / `"BWSE2"` -> IS918 family
-- bytes `0x24..0x2c` == `"APPOTECH"` -> SiliconGo
-- bytes `0x24..0x2c` == `"PMAP1234"` / `"FFAP1234"` / `"SMHD4321"` -> Phison
-- bytes `0x24..0x2c` == `"iCreate "` -> iCreate
-- bytes `0x24..0x2c` starts with `3SDSK`, `HAGA`, `5SDSK`, `6SDS`, `FSDSK`,
-  `TREKDSK`, `TESTK`, `HSDSK`, `HAGIWARA`, or `disk2go` -> SSS
-- bytes `0x24..0x2c` starts with `UTFF`, `Utff`, or `ITEu` -> ITE
+1. Run the general extended-INQUIRY hint detector (`0x4b74cb`): send SCSI
+   INQUIRY with CDB `[0x12, 0, 0, 0, 0x4f, 0]` / 0x80-byte data-in, then
+   classify fixed response byte offsets:
+   - bytes `5..8` or `0x35..0x38` == `"smi"` -> SMI
+   - bytes `0x28..0x2d` == `"SPECF"` / `"BWSE1"` -> IS918_BW; `"BWSE2"` ->
+     IS918M_GA
+   - bytes `0x24..0x2c` == `"APPOTECH"` -> SiliconGo
+   - bytes `0x24..0x2c` == `"PMAP1234"` / `"FFAP1234"` / `"SMHD4321"` -> Phison
+   - bytes `0x24..0x2c` == `"iCreate "` -> iCreate
+   - bytes `0x24..0x2c` starts with `3SDSK`, `HAGA`, `5SDSK`, `6SDS`, `FSDSK`,
+     `TREKDSK`, `TESTK`, `HSDSK`, `HAGIWARA`, or `disk2go` -> SSS
+   - bytes `0x24..0x2c` starts with `UTFF`, `Utff`, or `ITEu` -> ITE
+2. If no extended-INQUIRY probe succeeds, try the matched VID/PID database row
+   (using word-boundary matching so names like `Logitech` do not false-match
+   `ITE`).
+3. Otherwise walk ChipGenius's ordered fallback cascade (`Micov`, `Chipsbank`,
+   `Alcor`, `SiliconGo`, `Skymedi`, `Innostor`, `Netac`, `FirstChip`), stopping
+   at the first probe that succeeds.
 
 Do not add controller-specific detection hacks or rely on USB/product strings.
-Alcor remains the final fallback when no signature matches.
 
 SMI (SM3265AB and SM3267AE hardware-validated): the call-1 compact model at
 `0x4d` selects the fallback `F0 2A` -> `F0 06` path; call-3 `0x190` gives the
@@ -401,7 +404,7 @@ blocks 1..7 first 6 bytes are all `FF`. => valid flash ID `98DE94937650`.
 Database test facts (converted `data/chips.toml`):
 - Header date `2019-12-29`; the file is valid UTF-8 TOML
 - USB entries: 596 (all 8 columns), Flash entries: 1136
-- VID `058F` PID `*` -> row: `058F * Alcor(安国) ... http://bbs.mydigit.cn/read.php?tid=20620`
+- VID `058F` PID `*` -> row: `058F * Alcor(安国)` (legacy tool URL column ignored)
 - Flash lookup `98DE94937650` (prefix `98DE9493`) ->
   `98DE9493MLC-16K [1CE]TC58TEG6DDLTA00#[2CE]TH58TEG7DDLBA4C`
   => kind MLC, page 16K, part 1CE TC58TEG6DDLTA00 (selected for ce_count=1).
@@ -433,7 +436,7 @@ by `--device vid:pid` before opening.
   058f:6387 --linux-usbfs-node /dev/vboxusb/001/00X --db data/chips.toml`
   should produce the reference fields/values listed above (same controller part,
   firmware FA00, flash ID 98DE94937650, part TC58TEG6DDLTA00, 1CE/Single Channel
-  MLC-16K, capacity 8GB, URL).
+  MLC-16K, capacity 8GB).
 - Keep code idiomatic, documented, and strictly safe Rust.
 
 ## Update: TOML database replacement

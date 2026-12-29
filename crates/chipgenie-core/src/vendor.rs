@@ -34,8 +34,12 @@ pub enum VendorFamily {
     ICreate,
     /// FirstChip.
     FirstChip,
-    /// IS918 / Innostor-derived controller family.
+    /// IS918 / Innostor-derived controller family (BW / Buildwin).
     Is918,
+    /// Netac (`F5` vendor probe).
+    Netac,
+    /// ASolid (`CA`/`AS` vendor probe).
+    Asolid,
     /// HY6919 family.
     Hy6919,
     /// Unknown or not yet covered by a vendor-specific probe.
@@ -59,6 +63,8 @@ impl VendorFamily {
             VendorFamily::ICreate => "icreate",
             VendorFamily::FirstChip => "firstchip",
             VendorFamily::Is918 => "is918",
+            VendorFamily::Netac => "netac",
+            VendorFamily::Asolid => "asolid",
             VendorFamily::Hy6919 => "hy6919",
             VendorFamily::Unknown => "unknown",
         }
@@ -80,27 +86,10 @@ impl VendorFamily {
             VendorFamily::ICreate => "iCreate",
             VendorFamily::FirstChip => "FirstChip",
             VendorFamily::Is918 => "Innostor",
+            VendorFamily::Netac => "Netac",
+            VendorFamily::Asolid => "ASolid",
             VendorFamily::Hy6919 => "HY6919",
             VendorFamily::Unknown => "Unknown",
-        }
-    }
-
-    /// ChipGenius-style "Tools on web" URL for the vendor, if known.
-    pub fn tools_url(self) -> Option<&'static str> {
-        match self {
-            VendorFamily::Alcor => Some("http://dl.mydigit.net/special/up/alcor.html"),
-            VendorFamily::Phison => Some("http://dl.mydigit.net/special/up/phison.html"),
-            VendorFamily::Chipsbank => Some("http://dl.mydigit.net/special/up/chipsbank.html"),
-            VendorFamily::Smi => Some("http://dl.mydigit.net/special/up/smi.html"),
-            VendorFamily::Ite => Some("http://dl.mydigit.net/special/up/ite.html"),
-            VendorFamily::Innostor => Some("http://dl.mydigit.net/special/up/innostor.html"),
-            VendorFamily::Skymedi => Some("http://dl.mydigit.net/special/up/skymedi.html"),
-            VendorFamily::Sss => Some("http://dl.mydigit.net/special/up/sss.html"),
-            VendorFamily::Micov => Some("http://dl.mydigit.net/special/up/micov.html"),
-            VendorFamily::SiliconGo => Some("http://dl.mydigit.net/search/?type=all&q=SiliconGo"),
-            VendorFamily::ICreate => Some("http://dl.mydigit.net/search/?type=all&q=iCreate"),
-            VendorFamily::FirstChip => Some("http://dl.mydigit.net/search/?type=all&q=FirstChip"),
-            VendorFamily::Is918 | VendorFamily::Hy6919 | VendorFamily::Unknown => None,
         }
     }
 
@@ -124,11 +113,19 @@ impl VendorFamily {
             "silicongo" | "yeestor" => Some(VendorFamily::SiliconGo),
             "icreate" => Some(VendorFamily::ICreate),
             "firstchip" => Some(VendorFamily::FirstChip),
-            "is918" => Some(VendorFamily::Is918),
+            "is918" | "is918bw" | "is918mga" | "bw" => Some(VendorFamily::Is918),
+            "netac" => Some(VendorFamily::Netac),
+            "asolid" => Some(VendorFamily::Asolid),
             "hy6919" => Some(VendorFamily::Hy6919),
             "none" | "off" | "unknown" => Some(VendorFamily::Unknown),
             _ => None,
         }
+    }
+
+    /// Returns true when the extended INQUIRY specifically selects ChipGenius's
+    /// `IS918M_GA` (`0x4c7601`, code `0x14`) sub-probe (`BWSE2` at `0x28..0x2d`).
+    pub fn extended_inquiry_is_is918m_ga(response: &[u8]) -> bool {
+        response.get(0x28..0x2d) == Some(b"BWSE2")
     }
 
     /// Detect a vendor family from ChipGenius's extended SCSI INQUIRY response.
@@ -192,21 +189,43 @@ impl VendorFamily {
     pub fn detect_from_database(chip_vendor: &str, chip_model: &str) -> Self {
         let haystack = format!("{} {}", chip_vendor, chip_model).to_lowercase();
         let has = |needle: &str| haystack.contains(needle);
+        let has_word = |needle: &str| {
+            let mut start = 0;
+            while let Some(rel) = haystack[start..].find(needle) {
+                let pos = start + rel;
+                let end = pos + needle.len();
+                let before_ok = haystack[..pos]
+                    .chars()
+                    .next_back()
+                    .map(|c| !c.is_ascii_alphabetic())
+                    .unwrap_or(true);
+                let after_ok = haystack[end..]
+                    .chars()
+                    .next()
+                    .map(|c| !c.is_ascii_alphabetic())
+                    .unwrap_or(true);
+                if before_ok && after_ok {
+                    return true;
+                }
+                start = end;
+            }
+            false
+        };
         if has("alcor") || has("安国") {
             VendorFamily::Alcor
         } else if has("phison") || has("群联") {
             VendorFamily::Phison
-        } else if has("chipsbank") || has("芯邦") || has("cbm") || has("cbm20") {
+        } else if has("chipsbank") || has("芯邦") || has("cbm") {
             VendorFamily::Chipsbank
-        } else if has("silicon motion") || has("siliconmotion") || has("smi") || has("慧荣") {
+        } else if has("silicon motion") || has("siliconmotion") || has_word("smi") || has("慧荣") {
             VendorFamily::Smi
         } else if has("innostor") || has("银灿") {
             VendorFamily::Innostor
         } else if has("skymedi") || has("擎泰") {
             VendorFamily::Skymedi
-        } else if has("sss") || has("solid state system") || has("鑫创") {
+        } else if has_word("sss") || has("solid state system") || has("鑫创") {
             VendorFamily::Sss
-        } else if has("ite") || has("联阳") || has("ut167") || has("it1167") {
+        } else if has_word("ite") || has("itetech") || has("联阳") || has("ut167") || has("it1167") {
             VendorFamily::Ite
         } else if has("micov") || has("迈科微") || has("maxio") {
             VendorFamily::Micov
@@ -214,10 +233,14 @@ impl VendorFamily {
             VendorFamily::SiliconGo
         } else if has("icreate") {
             VendorFamily::ICreate
-        } else if has("firstchip") || has("first chip") || has("firstchip") || has("一芯") {
+        } else if has("firstchip") || has("first chip") || has("一芯") {
             VendorFamily::FirstChip
-        } else if has("is918") {
+        } else if has("is918") || has_word("bw") || has("建荣") || has("建榮") || has("buildwin") {
             VendorFamily::Is918
+        } else if has("netac") || has("朗科") {
+            VendorFamily::Netac
+        } else if has("asolid") {
+            VendorFamily::Asolid
         } else if has("hy6919") {
             VendorFamily::Hy6919
         } else {
@@ -315,6 +338,45 @@ mod tests {
         assert_eq!(
             VendorFamily::detect_from_extended_inquiry(&[0u8; 8]),
             VendorFamily::Unknown
+        );
+
+        let mut bwse2 = extended_response();
+        bwse2[0x28..0x2d].copy_from_slice(b"BWSE2");
+        assert!(VendorFamily::extended_inquiry_is_is918m_ga(&bwse2));
+        let mut bwse1 = extended_response();
+        bwse1[0x28..0x2d].copy_from_slice(b"BWSE1");
+        assert!(!VendorFamily::extended_inquiry_is_is918m_ga(&bwse1));
+    }
+
+    #[test]
+    fn database_vendor_detection_avoids_substring_false_positives() {
+        assert_eq!(
+            VendorFamily::detect_from_database("Logitech(罗技)", "A2051/CP5928AM"),
+            VendorFamily::Unknown
+        );
+        assert_eq!(
+            VendorFamily::detect_from_database("ITE(联阳)", "IT8907E"),
+            VendorFamily::Ite
+        );
+        assert_eq!(
+            VendorFamily::detect_from_database("iTE(联阳)", "test"),
+            VendorFamily::Ite
+        );
+        assert_eq!(
+            VendorFamily::detect_from_database("BW(建榮)", ""),
+            VendorFamily::Is918
+        );
+        assert_eq!(
+            VendorFamily::detect_from_database("Netac(朗科)", ""),
+            VendorFamily::Netac
+        );
+        assert_eq!(
+            VendorFamily::detect_from_database("ASolid", "AS3257ENLT"),
+            VendorFamily::Asolid
+        );
+        assert_eq!(
+            VendorFamily::detect_from_database("FirstChip(一芯)", "FC1179"),
+            VendorFamily::FirstChip
         );
     }
 }

@@ -116,7 +116,7 @@ pub fn parse_chipsbank_stage1(resp: &[u8]) -> Result<ChipsbankInfo, ChipsbankErr
     }
     let a = trim_ascii(&resp[0..16]);
     let b = trim_ascii(&resp[16..28]);
-    if !a.starts_with("CHIP") {
+    if !a.to_ascii_uppercase().starts_with("CHIP") {
         return Err(ChipsbankError::InvalidResponse);
     }
     let raw_code = if a.len() > 9 { &a[9..] } else { "" };
@@ -299,7 +299,9 @@ pub async fn probe_chipsbank<T: UsbTransport>(
     let first = bot
         .command(transport, ep_out, ep_in, &CBM_CMD_E3, None, 0x80)
         .await?;
-    let (stage1, took_call2) = if first.len() <= 0x50 {
+    let (stage1, took_call2) = if first.is_empty() {
+        // In Windows SCSI_PASS_THROUGH, lpBytesReturned <= 0x50 means zero data
+        // bytes followed the 0x50-byte header; under BOT `first` holds data only.
         let second = bot
             .command(transport, ep_out, ep_in, &CBM_CMD_EA01, None, 0x600)
             .await?;
@@ -416,6 +418,20 @@ mod tests {
 
         let empty = parse_chipsbank_stage1(&[0u8; 32]);
         assert_eq!(empty, Err(ChipsbankError::InvalidResponse));
+
+        // Captured from hardware: 1E3D:2093 (Chipsbank CBM2093p).
+        let cbm2093p = [
+            0x43, 0x68, 0x69, 0x70, 0x73, 0x42, 0x61, 0x6e, 0x6b, 0x32, 0x30, 0x39, 0x33, 0x70,
+            0x20, 0x20, 0x32, 0x30, 0x30, 0x39, 0x20, 0x20, 0x30, 0x33, 0x20, 0x20, 0x32, 0x38,
+            0x20, 0x20, 0x20, 0x20,
+        ];
+        let hw = parse_chipsbank_stage1(&cbm2093p).unwrap();
+        assert_eq!(hw.code, "2093P");
+        assert_eq!(hw.model, "2093(V88)");
+        assert_eq!(hw.date, "2009  03  28");
+        assert!(!hw.flag68);
+        assert!(!hw.flag74);
+        assert!(!hw.needs_call3);
     }
 
     #[test]

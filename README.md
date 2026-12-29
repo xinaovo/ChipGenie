@@ -25,16 +25,28 @@ Clean-room Rust replacement for ChipGenius (initial CLI version).
   - Innostor (`INQU`, `NFTL`, `NAND`)
   - SSS/Toshiba (`FF 02`/`FF 07`/reset/retry, CID parsing)
   - Skymedi (`CA` inquiry, register save/update, `C8` flash read)
+  - FirstChip (`F1 01 ... A0`, `F1 00 ... A1`)
+  - IS918 / Buildwin (`E0 10 06 90 ...` BW, `CA 00/0F ... AS` IS918M_GA)
+  - iCreate (`12 00 00 00 4F 00`, `C2 01 90 ... 69 BA`)
+  - SiliconGo / Yeestor (`A1`, `A5`)
+  - Netac (`F5 01`, `F5 09`, `F5 00`)
   - extensible `VendorFamily`/`VendorProbeResult` framework for more families
-- Auto vendor detection follows ChipGenius's general algorithm: match the
-  VID/PID database row first, otherwise issue an extended SCSI INQUIRY
-  (`12 00 00 00 4f 00`) and classify controller signatures at fixed response
-  byte offsets (`smi` at `5..8` or `0x35..0x38`, SPECF/BWSE1/BWSE2, APPOTECH,
-  Phison/iCreate/SSS/ITE signatures) instead of controller-specific hacks
-- Flash `Total Capacity` is always derived from NAND info (NAND capacity table
-  × CE count × channel factor), never from SCSI `READ CAPACITY`. Reported
-  capacity is kept separately as diagnostic data for detecting fake-capacity
-  drives; unknown NAND capacity is shown as `Unknown`
+- Auto vendor detection follows ChipGenius's dispatcher (`0x4a2bc9..0x4a89bd`):
+  1. issue an extended SCSI INQUIRY (`12 00 00 00 4f 00`) first and classify
+     controller signatures at fixed response byte offsets (`smi` at `5..8` or
+     `0x35..0x38`, SPECF/BWSE1/BWSE2, APPOTECH, Phison/iCreate/SSS/ITE
+     signatures);
+  2. if no extended-INQUIRY probe succeeds, try the matched VID/PID database
+     row (with word-boundary vendor matching to avoid false positives like
+     `Logitech` -> `ITE`);
+  3. otherwise walk ChipGenius's ordered fallback cascade (`Micov`,
+     `Chipsbank`, `Alcor`, `SiliconGo`, `Skymedi`, `Innostor`, `Netac`,
+     `FirstChip`), stopping at the first probe that succeeds
+- Flash `Total Capacity` is always derived from NAND info (ChipGenius's
+  `0x423ca7` device-code capacity table × CE count × channel factor), never
+  from SCSI `READ CAPACITY`. Reported capacity is kept separately as diagnostic
+  data for detecting fake-capacity drives; unknown NAND capacity is shown as
+  `Unknown`
 
 ## Why TOML instead of SQLite?
 
@@ -92,7 +104,6 @@ chip_vendor = "Alcor(安国)"
 chip_model = "AU6989"
 brand_vendor = ""
 description = ""
-url = "http://bbs.mydigit.cn/read.php?tid=20620"
 tool_version = ""
 
 [[flash]]
@@ -168,6 +179,11 @@ crates/chipgenie-core/
   innostor.rs    # Innostor probe (INQU/NFTL/NAND)
   sss.rs         # SSS/Toshiba probe
   skymedi.rs     # Skymedi common probe path
+  firstchip.rs   # FirstChip FC1178/FC1179/ZC3270 probe
+  is918.rs       # IS918_BW and IS918M_GA probes
+  icreate.rs     # iCreate i5128/i5188 probe
+  silicongo.rs   # SiliconGo / Yeestor probe
+  netac.rs       # Netac F5 probe
   vendor.rs      # VendorFamily detection, DB-based probe selection, common result type
   probe.rs       # transport-agnostic probing + report assembly
   report.rs      # result structs, human and JSON rendering

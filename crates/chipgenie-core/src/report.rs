@@ -118,12 +118,6 @@ pub struct DeviceReport {
     pub reported_capacity: Option<String>,
     /// Whether a USB VID/PID row matched the database.
     pub database_matched: bool,
-    /// URL from the matched database row, if any.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub database_url: Option<String>,
-    /// Final URL shown in `Tools on web:`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tools_url: Option<String>,
     /// Selected/attempted vendor probe family id (e.g. `alcor`, `phison`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vendor_family: Option<String>,
@@ -319,9 +313,6 @@ pub fn render_report_text(report: &DeviceReport) -> String {
         blocks.push(controller_lines.join("\n"));
     }
 
-    if let Some(url) = &report.tools_url {
-        blocks.push(format!("Tools on web:       {url}"));
-    }
     if let Some(err) = &report.vendor_probe_error {
         blocks.push(format!("Vendor probe error: {err}"));
     }
@@ -458,8 +449,6 @@ mod tests {
             reported_capacity_bytes: Some(4_027_580_416),
             reported_capacity: Some("3.75 GiB".into()),
             database_matched: true,
-            database_url: Some("http://bbs.mydigit.cn/read.php?tid=20620".into()),
-            tools_url: Some("http://dl.mydigit.net/special/up/alcor.html".into()),
             vendor_family: Some("alcor".into()),
             vendor_probe_error: None,
             scsi_error: None,
@@ -492,8 +481,6 @@ mod tests {
             "Controller Vendor: Alcor Micro\n",
             "Controller Part-Number: AU6989SN-GTA [EF01] - F/W FA00\n",
             "Flash ID code:      98DE94937650 - KIOXIA TC58TEG6DDLTA00 - 1CE/Single Channel [MLC-16K] -> Total Capacity = 8GB\n",
-            "\n",
-            "Tools on web:       http://dl.mydigit.net/special/up/alcor.html\n",
         );
         assert_eq!(text, expected);
 
@@ -521,10 +508,8 @@ mod tests {
         assert_eq!(value["flash_capacity"], "8GB");
         assert_eq!(value["reported_capacity_bytes"], 4_027_580_416u64);
         assert_eq!(value["reported_capacity"], "3.75 GiB");
-        assert_eq!(
-            value["tools_url"],
-            "http://dl.mydigit.net/special/up/alcor.html"
-        );
+        assert!(value.get("tools_url").is_none());
+        assert!(value.get("database_url").is_none());
         assert_eq!(value["flashes"][0]["flash_id"], "98DE94937650");
         assert_eq!(value["flashes"][0]["vendor"], "KIOXIA");
         assert_eq!(value["flashes"][0]["part_number"], "TC58TEG6DDLTA00");
@@ -542,7 +527,6 @@ chip_vendor = "Alcor"
 chip_model = "AU6989"
 brand_vendor = "Generic"
 description = "Flash Disk"
-url = "http://example"
 tool_version = "1.0"
 [[flash]]
 flash_id = "98DE9493"

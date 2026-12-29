@@ -162,22 +162,21 @@ def render_toml(date: str, usb_rows, flash_rows) -> str:
         f"date = {toml_quote(date)}",
         'source = "ChipGenius Chips.wdb (converted)"',
         "",
-        "# USB VID/PID device table (8 columns in the legacy database).",
+        "# USB VID/PID device table (column 6 tool URL from the legacy database is ignored).",
     ]
     usb_fields = (
-        "vid",
-        "pid",
-        "chip_vendor",
-        "chip_model",
-        "brand_vendor",
-        "description",
-        "url",
-        "tool_version",
+        (0, "vid"),
+        (1, "pid"),
+        (2, "chip_vendor"),
+        (3, "chip_model"),
+        (4, "brand_vendor"),
+        (5, "description"),
+        (7, "tool_version"),
     )
     for row in usb_rows:
         lines.append("[[usb]]")
-        for field, value in zip(usb_fields, row):
-            lines.append(f"{field} = {toml_quote(value)}")
+        for col, field in usb_fields:
+            lines.append(f"{field} = {toml_quote(row[col])}")
         lines.append("")
     lines.append("# Flash ID mapping table.")
     for prefix, kind, page_size, parts in flash_rows:

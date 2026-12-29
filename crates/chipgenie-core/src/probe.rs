@@ -5,14 +5,21 @@
 use std::fmt;
 
 use crate::alcor::{alcor_flash_vendor, probe_alcor};
-use crate::bot::{scsi_inquiry, scsi_read_capacity, Bot, CapacityInfo, InquiryInfo};
+use crate::bot::{
+    scsi_extended_inquiry, scsi_inquiry, scsi_read_capacity, Bot, CapacityInfo, InquiryInfo,
+};
 use crate::chipsbank::probe_chipsbank;
 use crate::database::Database;
+use crate::firstchip::probe_firstchip;
+use crate::icreate::probe_icreate;
 use crate::innostor::probe_innostor;
+use crate::is918::{probe_is918_bw, probe_is918m_ga};
 use crate::ite::probe_ite;
 use crate::micov::probe_micov;
+use crate::netac::probe_netac;
 use crate::phison::probe_phison;
 use crate::report::{DeviceReport, FlashInfo};
+use crate::silicongo::probe_silicongo;
 use crate::skymedi::probe_skymedi;
 use crate::smi::probe_smi;
 use crate::sss::probe_sss;
@@ -100,17 +107,156 @@ pub struct DeviceDetails {
 
 /// Per-chip (per-CE) NAND capacity in MiB, keyed by 8-hex flash ID prefix.
 ///
-/// These values come from ChipGenius's NAND capacity table (`0x423ca7`). The
-/// total capacity is always derived from NAND data (`per_chip * CE * channel`);
-/// it must never fall back to SCSI READ CAPACITY because that is controlled by
-/// the drive firmware and is unreliable when detecting fake-capacity drives.
+/// Mirrors ChipGenius's NAND device-code table (`0x423ca7`), which keys mainly
+/// on byte 1 (`Mid$(flash_id, 3, 2)`) with a few sub-checks on byte 0 and
+/// bytes 2..4. The total capacity is always derived from NAND data
+/// (`per_chip * CE * channel`); it must never fall back to SCSI READ CAPACITY
+/// because that is controlled by the drive firmware and is unreliable when
+/// detecting fake-capacity drives.
 pub fn nand_capacity_mb(prefix: &str) -> Option<u64> {
-    match prefix {
-        "98DE9493" => Some(8 * 1024),
-        "98D7A032" => Some(4 * 1024),
-        "2CA40832" => Some(32 * 1024),
-        _ => None,
+    let upper = prefix.trim().to_ascii_uppercase();
+    if upper.len() < 4 || !upper.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
     }
+    let b0 = &upper[0..2];
+    let b1 = &upper[2..4];
+    let b23 = upper.get(4..8).unwrap_or("");
+    let mb = match b1 {
+        "33" | "43" | "53" | "73" => 0x10,
+        "08" | "35" | "45" | "55" | "75" => 0x20,
+        "07" | "36" | "46" | "56" | "66" | "76" | "81" | "91" | "9E" | "A0" | "C0" | "D0"
+        | "F0" | "F2" => 0x40,
+        "01" | "27" | "39" | "49" | "59" | "72" | "74" | "79" | "A1" | "B1" | "C1" | "D1"
+        | "F1" => 0x80,
+        "20" | "26" | "31" | "41" | "51" | "71" | "BA" | "CA" | "DA" | "DB" => 0x100,
+        "AC" | "BC" | "CC" => 0x200,
+        "38" | "B3" | "C3" => 0x400,
+        "A5" | "B5" | "C5" | "D5" | "E5" => 0x800,
+        "44" | "A7" | "B7" | "E7" => 0x1000,
+        "2D" | "4D" | "64" | "AE" | "D9" | "EE" | "5A" => 0x2000,
+        "6D" | "84" | "A8" => 0x4000,
+        "A4" | "C8" => 0x8000,
+        "3E" | "4E" | "C4" => 0x10000,
+        "D4" => 0x20000,
+        "E4" => 0x40000,
+        "98" => {
+            if b0 == "98" {
+                0x80
+            } else {
+                0x2AC0
+            }
+        }
+        "3C" => {
+            if b23 == "A992" {
+                0x4000
+            } else {
+                0x8000
+            }
+        }
+        "48" => {
+            if b0 == "45" {
+                0x1000
+            } else {
+                0x800
+            }
+        }
+        "4A" => {
+            if b0 == "AA" {
+                0x2000
+            } else {
+                0x4000
+            }
+        }
+        "68" => {
+            if b0 == "45" {
+                0x2000
+            } else {
+                0x1000
+            }
+        }
+        "78" => {
+            if b23 == "054F" {
+                0x2AC0
+            } else if b23 == "044F" {
+                0x1560
+            } else {
+                0x80
+            }
+        }
+        "88" => {
+            if b23 == "243B" {
+                0x1800
+            } else {
+                0x2000
+            }
+        }
+        "A3" => {
+            if b23 == "99CE" {
+                0x4000
+            } else {
+                0x400
+            }
+        }
+        "AA" => {
+            if b23 == "AAAA" {
+                return None;
+            }
+            0x100
+        }
+        "D3" => {
+            if b23 == "84E5" {
+                0x800
+            } else {
+                0x400
+            }
+        }
+        "DC" => {
+            if b23 == "8625" {
+                0x800
+            } else {
+                0x200
+            }
+        }
+        "CE" | "DE" => {
+            if b0 == "AA" {
+                0x1000
+            } else if b23 == "9CB2" {
+                0x800
+            } else {
+                0x2000
+            }
+        }
+        "C7" | "D7" => {
+            if b23 == "9582" {
+                0x4000
+            } else if b0 == "AA" {
+                0x800
+            } else {
+                0x1000
+            }
+        }
+        "3A" | "4C" => {
+            if b0 == "45" && b23 == "9732" {
+                0x8000
+            } else {
+                0x4000
+            }
+        }
+        "28" => {
+            if b0 == "45" {
+                return None;
+            }
+            0x40
+        }
+        "29" => {
+            if b0 == "45" {
+                return None;
+            }
+            0x20
+        }
+        _ => return None,
+    };
+    Some(mb)
 }
 
 fn nand_capacity_display(prefix: &str, ce_count: u32, channel_factor: u32) -> Option<String> {
@@ -231,6 +377,345 @@ pub async fn probe_device<T: UsbTransport>(
     probe_device_with_options(transport, details, db, selection).await
 }
 
+async fn run_vendor_probe<T: UsbTransport>(
+    family: VendorFamily,
+    is918_ga_hint: Option<bool>,
+    bot: &mut Bot,
+    transport: &mut T,
+    ep_out: u8,
+    ep_in: u8,
+) -> Result<VendorProbeResult, String> {
+    match family {
+        VendorFamily::Alcor => probe_alcor(bot, transport, ep_out, ep_in)
+            .await
+            .map(|probe| {
+                let part = probe.chip_part.clone();
+                VendorProbeResult {
+                    family: VendorFamily::Alcor,
+                    controller_vendor: VendorFamily::Alcor.controller_vendor().to_string(),
+                    controller_part: Some(part.clone()),
+                    controller_part_number: Some(format!(
+                        "{} [{:04X}] - F/W {:04X}",
+                        part, probe.chip_code, probe.firmware
+                    )),
+                    chip_code: Some(format!("{:04X}", probe.chip_code)),
+                    firmware: Some(format!("{:04X}", probe.firmware)),
+                    ce_count: probe.flash_ids.len() as u32,
+                    channel_factor: 1,
+                    flash_ids: probe.flash_ids.into_iter().map(|id| id.to_vec()).collect(),
+                }
+            })
+            .map_err(|err| err.to_string()),
+        VendorFamily::Phison => probe_phison(bot, transport, ep_out, ep_in)
+            .await
+            .map(|probe| {
+                let part = probe.info.controller_part.clone();
+                VendorProbeResult {
+                    family: VendorFamily::Phison,
+                    controller_vendor: VendorFamily::Phison.controller_vendor().to_string(),
+                    controller_part: Some(part.clone()),
+                    controller_part_number: Some(part),
+                    chip_code: Some(format!(
+                        "{:04X}",
+                        probe.info.model_high as u16 * 256 + probe.info.suffix as u16
+                    )),
+                    firmware: None,
+                    ce_count: if probe.flash_ids.is_empty() { 0 } else { 1 },
+                    channel_factor: 1,
+                    flash_ids: probe.flash_ids.into_iter().map(|id| id.to_vec()).collect(),
+                }
+            })
+            .map_err(|err| err.to_string()),
+        VendorFamily::Chipsbank => probe_chipsbank(bot, transport, ep_out, ep_in)
+            .await
+            .map(|probe| {
+                let part = format!("CBM{}", probe.info.model);
+                VendorProbeResult {
+                    family: VendorFamily::Chipsbank,
+                    controller_vendor: VendorFamily::Chipsbank.controller_vendor().to_string(),
+                    controller_part: Some(part.clone()),
+                    controller_part_number: Some(part),
+                    chip_code: None,
+                    firmware: None,
+                    ce_count: probe.ce_count,
+                    channel_factor: probe.channel_factor,
+                    flash_ids: probe.flash_ids,
+                }
+            })
+            .map_err(|err| err.to_string()),
+        VendorFamily::Smi => probe_smi(bot, transport, ep_out, ep_in)
+            .await
+            .map(|probe| {
+                let part = probe.info.model.clone();
+                let firmware = if probe.info.version.is_empty() {
+                    None
+                } else {
+                    Some(probe.info.version.clone())
+                };
+                let part_number = match &firmware {
+                    Some(version) => format!("{part} - {version}"),
+                    None => part.clone(),
+                };
+                VendorProbeResult {
+                    family: VendorFamily::Smi,
+                    controller_vendor: VendorFamily::Smi.controller_vendor().to_string(),
+                    controller_part: Some(part),
+                    controller_part_number: Some(part_number),
+                    chip_code: None,
+                    firmware,
+                    ce_count: probe.ce_count,
+                    channel_factor: probe.channel_factor,
+                    flash_ids: probe.flash_ids,
+                }
+            })
+            .map_err(|err| err.to_string()),
+        VendorFamily::Ite => probe_ite(bot, transport, ep_out, ep_in)
+            .await
+            .map(|probe| {
+                let part = probe.info.controller_part.clone();
+                VendorProbeResult {
+                    family: VendorFamily::Ite,
+                    controller_vendor: VendorFamily::Ite.controller_vendor().to_string(),
+                    controller_part: Some(part.clone()),
+                    controller_part_number: Some(part),
+                    chip_code: None,
+                    firmware: None,
+                    ce_count: probe.ce_count,
+                    channel_factor: probe.channel_factor,
+                    flash_ids: probe.flash_ids,
+                }
+            })
+            .map_err(|err| err.to_string()),
+        VendorFamily::Micov => probe_micov(bot, transport, ep_out, ep_in)
+            .await
+            .map(|probe| {
+                let part = probe.info.controller_part.clone();
+                VendorProbeResult {
+                    family: VendorFamily::Micov,
+                    controller_vendor: VendorFamily::Micov.controller_vendor().to_string(),
+                    controller_part: part.clone(),
+                    controller_part_number: part,
+                    chip_code: Some(format!("{:02X}", probe.info.controller_code)),
+                    firmware: Some(probe.info.version.clone()),
+                    ce_count: probe.ce_count,
+                    channel_factor: probe.channel_factor,
+                    flash_ids: probe.flash_ids,
+                }
+            })
+            .map_err(|err| err.to_string()),
+        VendorFamily::Innostor => probe_innostor(bot, transport, ep_out, ep_in)
+            .await
+            .map(|probe| {
+                let part = probe.info.controller_part.clone();
+                VendorProbeResult {
+                    family: VendorFamily::Innostor,
+                    controller_vendor: VendorFamily::Innostor.controller_vendor().to_string(),
+                    controller_part: Some(part.clone()),
+                    controller_part_number: Some(part),
+                    chip_code: Some(format!("{:02X}", probe.info.first_byte)),
+                    firmware: probe.firmware,
+                    ce_count: probe.ce_count,
+                    channel_factor: probe.channel_factor,
+                    flash_ids: probe.flash_ids,
+                }
+            })
+            .map_err(|err| err.to_string()),
+        VendorFamily::Sss => probe_sss(bot, transport, ep_out, ep_in)
+            .await
+            .map(|probe| {
+                let part = probe.info.controller_part.clone();
+                VendorProbeResult {
+                    family: VendorFamily::Sss,
+                    controller_vendor: VendorFamily::Sss.controller_vendor().to_string(),
+                    controller_part: Some(part.clone()),
+                    controller_part_number: Some(part),
+                    chip_code: Some(format!("{:02X}", probe.info.code)),
+                    firmware: None,
+                    ce_count: probe.ce_count,
+                    channel_factor: probe.channel_factor,
+                    flash_ids: probe.flash_ids,
+                }
+            })
+            .map_err(|err| err.to_string()),
+        VendorFamily::Skymedi => probe_skymedi(bot, transport, ep_out, ep_in)
+            .await
+            .map(|probe| {
+                let part = probe.info.controller_part.clone();
+                VendorProbeResult {
+                    family: VendorFamily::Skymedi,
+                    controller_vendor: VendorFamily::Skymedi.controller_vendor().to_string(),
+                    controller_part: Some(part.clone()),
+                    controller_part_number: Some(part),
+                    chip_code: Some(format!("{:04X}", probe.info.code)),
+                    firmware: None,
+                    ce_count: probe.ce_count,
+                    channel_factor: probe.channel_factor,
+                    flash_ids: probe.flash_ids,
+                }
+            })
+            .map_err(|err| err.to_string()),
+        VendorFamily::FirstChip => probe_firstchip(bot, transport, ep_out, ep_in)
+            .await
+            .map(|probe| {
+                let part = probe.info.controller_part.clone();
+                VendorProbeResult {
+                    family: VendorFamily::FirstChip,
+                    controller_vendor: VendorFamily::FirstChip.controller_vendor().to_string(),
+                    controller_part: Some(part.clone()),
+                    controller_part_number: Some(part),
+                    chip_code: None,
+                    firmware: None,
+                    ce_count: probe.ce_count,
+                    channel_factor: probe.channel_factor,
+                    flash_ids: probe.flash_ids,
+                }
+            })
+            .map_err(|err| err.to_string()),
+        VendorFamily::Is918 => {
+            let res = match is918_ga_hint {
+                Some(true) => probe_is918m_ga(bot, transport, ep_out, ep_in).await,
+                Some(false) => probe_is918_bw(bot, transport, ep_out, ep_in).await,
+                None => match probe_is918_bw(bot, transport, ep_out, ep_in).await {
+                    Ok(probe) => Ok(probe),
+                    Err(_) => probe_is918m_ga(bot, transport, ep_out, ep_in).await,
+                },
+            };
+            res.map(|probe| {
+                let part = probe.controller_part.clone();
+                let part_number = match &probe.firmware {
+                    Some(fw) => format!("{part} - {fw}"),
+                    None => part.clone(),
+                };
+                VendorProbeResult {
+                    family: VendorFamily::Is918,
+                    controller_vendor: VendorFamily::Is918.controller_vendor().to_string(),
+                    controller_part: Some(part),
+                    controller_part_number: Some(part_number),
+                    chip_code: None,
+                    firmware: probe.firmware,
+                    ce_count: probe.ce_count,
+                    channel_factor: probe.channel_factor,
+                    flash_ids: probe.flash_ids,
+                }
+            })
+            .map_err(|err| err.to_string())
+        }
+        VendorFamily::ICreate => probe_icreate(bot, transport, ep_out, ep_in)
+            .await
+            .map(|probe| {
+                let part = probe.controller_part.clone();
+                VendorProbeResult {
+                    family: VendorFamily::ICreate,
+                    controller_vendor: VendorFamily::ICreate.controller_vendor().to_string(),
+                    controller_part: Some(part.clone()),
+                    controller_part_number: Some(part),
+                    chip_code: None,
+                    firmware: None,
+                    ce_count: probe.ce_count,
+                    channel_factor: probe.channel_factor,
+                    flash_ids: probe.flash_ids,
+                }
+            })
+            .map_err(|err| err.to_string()),
+        VendorFamily::SiliconGo => probe_silicongo(bot, transport, ep_out, ep_in)
+            .await
+            .map(|probe| {
+                let part = probe.controller_part.clone();
+                VendorProbeResult {
+                    family: VendorFamily::SiliconGo,
+                    controller_vendor: VendorFamily::SiliconGo.controller_vendor().to_string(),
+                    controller_part: Some(part.clone()),
+                    controller_part_number: Some(part),
+                    chip_code: None,
+                    firmware: None,
+                    ce_count: probe.ce_count,
+                    channel_factor: probe.channel_factor,
+                    flash_ids: probe.flash_ids,
+                }
+            })
+            .map_err(|err| err.to_string()),
+        VendorFamily::Netac => probe_netac(bot, transport, ep_out, ep_in)
+            .await
+            .map(|probe| {
+                let part = probe.controller_part.clone();
+                let part_number = match &probe.version {
+                    Some(ver) => format!("{part} - {ver}"),
+                    None => part.clone(),
+                };
+                VendorProbeResult {
+                    family: VendorFamily::Netac,
+                    controller_vendor: VendorFamily::Netac.controller_vendor().to_string(),
+                    controller_part: Some(part),
+                    controller_part_number: Some(part_number),
+                    chip_code: None,
+                    firmware: probe.version,
+                    ce_count: probe.ce_count,
+                    channel_factor: probe.channel_factor,
+                    flash_ids: probe.flash_ids,
+                }
+            })
+            .map_err(|err| err.to_string()),
+        other => Err(format!(
+            "vendor probe for {} is not implemented in this build",
+            other.id()
+        )),
+    }
+}
+
+/// Build ChipGenius's ordered fallback cascade (`0x4a34cd`..`0x4a878b`).
+fn chipgenius_fallback_candidates(
+    details: &DeviceDetails,
+    inquiry: Option<&InquiryInfo>,
+) -> Vec<VendorFamily> {
+    let vid = format!("{:04X}", details.vendor_id);
+    let pid = format!("{:04X}", details.product_id);
+    let bcd = format!("{:04X}", details.device_version);
+    let rev = inquiry.map(|i| i.revision.as_str()).unwrap_or("");
+    let inq_vendor = inquiry.map(|i| i.vendor.as_str()).unwrap_or("");
+    let inq_product = inquiry.map(|i| i.product.as_str()).unwrap_or("");
+    let rev4 = rev.get(..4).unwrap_or(rev);
+
+    let mut candidates = Vec::new();
+    if rev == "3.00" || (rev.starts_with("2.") && rev.as_bytes().get(3) == Some(&b'0')) {
+        candidates.push(VendorFamily::Micov);
+    }
+    if rev4 == "5.00" || rev4 == "4.00" {
+        candidates.push(VendorFamily::Chipsbank);
+    }
+    if rev.starts_with("7.7")
+        || rev.starts_with("8.")
+        || matches!(
+            bcd.as_str(),
+            "0102" | "0103" | "0104" | "0105" | "0106" | "0107" | "010B"
+        )
+    {
+        candidates.push(VendorFamily::Alcor);
+    }
+    if rev4 == "1.21" || rev4 == "1.27" || matches!(vid.as_str(), "BA57" | "23A9") || pid == "EF18" {
+        candidates.push(VendorFamily::SiliconGo);
+    }
+    if matches!(bcd.as_str(), "0000" | "0200" | "13C6" | "1ADA")
+        || vid == "1516"
+        || matches!(rev4, "8.20" | "1.01" | "1.02")
+        || inq_vendor.eq_ignore_ascii_case("SKYMEDI")
+    {
+        candidates.push(VendorFamily::Skymedi);
+    }
+    if matches!(
+        bcd.as_str(),
+        "1800" | "0B00" | "000B" | "0A00" | "000A" | "020A" | "0001" | "0100" | "1075"
+    ) || vid == "1F75"
+    {
+        candidates.push(VendorFamily::Innostor);
+    }
+    if inq_vendor == "Netac" && inq_product.starts_with("OnlyDisk") {
+        candidates.push(VendorFamily::Netac);
+    }
+    // ChipGenius always attempts FirstChip at the end of its fallback cascade.
+    candidates.push(VendorFamily::FirstChip);
+    candidates
+}
+
 /// Probe a device using an explicit vendor-probe selection policy.
 pub async fn probe_device_with_options<T: UsbTransport>(
     transport: &mut T,
@@ -251,12 +736,6 @@ pub async fn probe_device_with_options<T: UsbTransport>(
     let db_family = usb_match
         .map(|entry| VendorFamily::detect_from_database(&entry.chip_vendor, &entry.chip_model))
         .unwrap_or(VendorFamily::Unknown);
-    let mut selected_family = match selection {
-        VendorProbeSelection::Auto if db_family != VendorFamily::Unknown => db_family,
-        VendorProbeSelection::Auto => VendorFamily::Alcor,
-        VendorProbeSelection::None => VendorFamily::Unknown,
-        VendorProbeSelection::Family(family) => family,
-    };
 
     let endpoints = details.bulk_out_endpoint.zip(details.bulk_in_endpoint);
 
@@ -269,233 +748,107 @@ pub async fn probe_device_with_options<T: UsbTransport>(
             Ok(info) => capacity = Some(info),
             Err(err) => scsi_errors.push(format!("READ CAPACITY: {err}")),
         }
-        if selection == VendorProbeSelection::Auto && db_family == VendorFamily::Unknown {
-            if let Ok(response) =
-                crate::bot::scsi_extended_inquiry(&mut bot, transport, ep_out, ep_in).await
-            {
-                let detected = VendorFamily::detect_from_extended_inquiry(&response);
-                if detected != VendorFamily::Unknown {
-                    selected_family = detected;
-                }
-            }
-        }
         if selection != VendorProbeSelection::None && details.interface_class == 0x08 {
-            match selected_family {
-                VendorFamily::Alcor => {
-                    match probe_alcor(&mut bot, transport, ep_out, ep_in).await {
-                        Ok(probe) => {
-                            let part = probe.chip_part.clone();
-                            vendor_result = Some(VendorProbeResult {
-                                family: VendorFamily::Alcor,
-                                controller_vendor: VendorFamily::Alcor
-                                    .controller_vendor()
-                                    .to_string(),
-                                controller_part: Some(part.clone()),
-                                controller_part_number: Some(format!(
-                                    "{} [{:04X}] - F/W {:04X}",
-                                    part, probe.chip_code, probe.firmware
-                                )),
-                                chip_code: Some(format!("{:04X}", probe.chip_code)),
-                                firmware: Some(format!("{:04X}", probe.firmware)),
-                                ce_count: probe.flash_ids.len() as u32,
-                                channel_factor: 1,
-                                flash_ids: probe
-                                    .flash_ids
-                                    .into_iter()
-                                    .map(|id| id.to_vec())
-                                    .collect(),
-                            });
+            match selection {
+                VendorProbeSelection::Family(family) => {
+                    match run_vendor_probe(family, None, &mut bot, transport, ep_out, ep_in).await {
+                        Ok(result) => vendor_result = Some(result),
+                        Err(err) => vendor_probe_error = Some(err),
+                    }
+                }
+                VendorProbeSelection::Auto => {
+                    let mut tried: Vec<VendorFamily> = Vec::new();
+                    let mut primary_error: Option<String> = None;
+
+                    // 1. ChipGenius runs extended INQUIRY (0x4b74cb) first.
+                    if let Ok(response) =
+                        scsi_extended_inquiry(&mut bot, transport, ep_out, ep_in).await
+                    {
+                        let ext_family = VendorFamily::detect_from_extended_inquiry(&response);
+                        if ext_family != VendorFamily::Unknown {
+                            let is918_ga_hint = if ext_family == VendorFamily::Is918 {
+                                Some(VendorFamily::extended_inquiry_is_is918m_ga(&response))
+                            } else {
+                                None
+                            };
+                            tried.push(ext_family);
+                            match run_vendor_probe(
+                                ext_family,
+                                is918_ga_hint,
+                                &mut bot,
+                                transport,
+                                ep_out,
+                                ep_in,
+                            )
+                            .await
+                            {
+                                Ok(result) => vendor_result = Some(result),
+                                Err(err) => primary_error = Some(err),
+                            }
                         }
-                        Err(err) => vendor_probe_error = Some(err.to_string()),
                     }
-                }
-                VendorFamily::Phison => {
-                    match probe_phison(&mut bot, transport, ep_out, ep_in).await {
-                        Ok(probe) => {
-                            let part = probe.info.controller_part.clone();
-                            vendor_result = Some(VendorProbeResult {
-                                family: VendorFamily::Phison,
-                                controller_vendor: VendorFamily::Phison
-                                    .controller_vendor()
-                                    .to_string(),
-                                controller_part: Some(part.clone()),
-                                controller_part_number: Some(part),
-                                chip_code: Some(format!(
-                                    "{:04X}",
-                                    probe.info.model_high as u16 * 256 + probe.info.suffix as u16
-                                )),
-                                firmware: None,
-                                ce_count: if probe.flash_ids.is_empty() { 0 } else { 1 },
-                                channel_factor: 1,
-                                flash_ids: probe
-                                    .flash_ids
-                                    .into_iter()
-                                    .map(|id| id.to_vec())
-                                    .collect(),
-                            });
+
+                    // 2. If extended INQUIRY did not succeed, try the database vendor hint.
+                    if vendor_result.is_none()
+                        && db_family != VendorFamily::Unknown
+                        && !tried.contains(&db_family)
+                    {
+                        tried.push(db_family);
+                        match run_vendor_probe(db_family, None, &mut bot, transport, ep_out, ep_in)
+                            .await
+                        {
+                            Ok(result) => vendor_result = Some(result),
+                            Err(err) => {
+                                if primary_error.is_none() {
+                                    primary_error = Some(err);
+                                }
+                            }
                         }
-                        Err(err) => vendor_probe_error = Some(err.to_string()),
                     }
-                }
-                VendorFamily::Chipsbank => {
-                    match probe_chipsbank(&mut bot, transport, ep_out, ep_in).await {
-                        Ok(probe) => {
-                            let part = format!("CBM{}", probe.info.model);
-                            vendor_result = Some(VendorProbeResult {
-                                family: VendorFamily::Chipsbank,
-                                controller_vendor: VendorFamily::Chipsbank
-                                    .controller_vendor()
-                                    .to_string(),
-                                controller_part: Some(part.clone()),
-                                controller_part_number: Some(part),
-                                chip_code: None,
-                                firmware: None,
-                                ce_count: probe.ce_count,
-                                channel_factor: probe.channel_factor,
-                                flash_ids: probe.flash_ids,
-                            });
+
+                    // 3. Otherwise walk ChipGenius's fallback cascade (0x4a34cd..0x4a878b).
+                    if vendor_result.is_none() {
+                        for candidate in
+                            chipgenius_fallback_candidates(details, inquiry.as_ref())
+                        {
+                            if tried.contains(&candidate) {
+                                continue;
+                            }
+                            tried.push(candidate);
+                            match run_vendor_probe(
+                                candidate,
+                                None,
+                                &mut bot,
+                                transport,
+                                ep_out,
+                                ep_in,
+                            )
+                            .await
+                            {
+                                Ok(result) => {
+                                    vendor_result = Some(result);
+                                    break;
+                                }
+                                Err(err) => {
+                                    if primary_error.is_none() {
+                                        primary_error = Some(err);
+                                    }
+                                }
+                            }
                         }
-                        Err(err) => vendor_probe_error = Some(err.to_string()),
+                    }
+
+                    if vendor_result.is_none() {
+                        vendor_probe_error = primary_error;
                     }
                 }
-                VendorFamily::Smi => match probe_smi(&mut bot, transport, ep_out, ep_in).await {
-                    Ok(probe) => {
-                        let part = probe.info.model.clone();
-                        let firmware = if probe.info.version.is_empty() {
-                            None
-                        } else {
-                            Some(probe.info.version.clone())
-                        };
-                        let part_number = match &firmware {
-                            Some(version) => format!("{part} - {version}"),
-                            None => part.clone(),
-                        };
-                        vendor_result = Some(VendorProbeResult {
-                            family: VendorFamily::Smi,
-                            controller_vendor: VendorFamily::Smi.controller_vendor().to_string(),
-                            controller_part: Some(part),
-                            controller_part_number: Some(part_number),
-                            chip_code: None,
-                            firmware,
-                            ce_count: probe.ce_count,
-                            channel_factor: probe.channel_factor,
-                            flash_ids: probe.flash_ids,
-                        });
-                    }
-                    Err(err) => vendor_probe_error = Some(err.to_string()),
-                },
-                VendorFamily::Ite => match probe_ite(&mut bot, transport, ep_out, ep_in).await {
-                    Ok(probe) => {
-                        let part = probe.info.controller_part.clone();
-                        vendor_result = Some(VendorProbeResult {
-                            family: VendorFamily::Ite,
-                            controller_vendor: VendorFamily::Ite.controller_vendor().to_string(),
-                            controller_part: Some(part.clone()),
-                            controller_part_number: Some(part),
-                            chip_code: None,
-                            firmware: None,
-                            ce_count: probe.ce_count,
-                            channel_factor: probe.channel_factor,
-                            flash_ids: probe.flash_ids,
-                        });
-                    }
-                    Err(err) => vendor_probe_error = Some(err.to_string()),
-                },
-                VendorFamily::Micov => {
-                    match probe_micov(&mut bot, transport, ep_out, ep_in).await {
-                        Ok(probe) => {
-                            let part = probe.info.controller_part.clone();
-                            vendor_result = Some(VendorProbeResult {
-                                family: VendorFamily::Micov,
-                                controller_vendor: VendorFamily::Micov
-                                    .controller_vendor()
-                                    .to_string(),
-                                controller_part: part.clone(),
-                                controller_part_number: part,
-                                chip_code: Some(format!("{:02X}", probe.info.controller_code)),
-                                firmware: Some(probe.info.version.clone()),
-                                ce_count: probe.ce_count,
-                                channel_factor: probe.channel_factor,
-                                flash_ids: probe.flash_ids,
-                            });
-                        }
-                        Err(err) => vendor_probe_error = Some(err.to_string()),
-                    }
-                }
-                VendorFamily::Innostor => {
-                    match probe_innostor(&mut bot, transport, ep_out, ep_in).await {
-                        Ok(probe) => {
-                            let part = probe.info.controller_part.clone();
-                            vendor_result = Some(VendorProbeResult {
-                                family: VendorFamily::Innostor,
-                                controller_vendor: VendorFamily::Innostor
-                                    .controller_vendor()
-                                    .to_string(),
-                                controller_part: Some(part.clone()),
-                                controller_part_number: Some(part),
-                                chip_code: Some(format!("{:02X}", probe.info.first_byte)),
-                                firmware: probe.firmware,
-                                ce_count: probe.ce_count,
-                                channel_factor: probe.channel_factor,
-                                flash_ids: probe.flash_ids,
-                            });
-                        }
-                        Err(err) => vendor_probe_error = Some(err.to_string()),
-                    }
-                }
-                VendorFamily::Sss => match probe_sss(&mut bot, transport, ep_out, ep_in).await {
-                    Ok(probe) => {
-                        let part = probe.info.controller_part.clone();
-                        vendor_result = Some(VendorProbeResult {
-                            family: VendorFamily::Sss,
-                            controller_vendor: VendorFamily::Sss.controller_vendor().to_string(),
-                            controller_part: Some(part.clone()),
-                            controller_part_number: Some(part),
-                            chip_code: Some(format!("{:02X}", probe.info.code)),
-                            firmware: None,
-                            ce_count: probe.ce_count,
-                            channel_factor: probe.channel_factor,
-                            flash_ids: probe.flash_ids,
-                        });
-                    }
-                    Err(err) => vendor_probe_error = Some(err.to_string()),
-                },
-                VendorFamily::Skymedi => {
-                    match probe_skymedi(&mut bot, transport, ep_out, ep_in).await {
-                        Ok(probe) => {
-                            let part = probe.info.controller_part.clone();
-                            vendor_result = Some(VendorProbeResult {
-                                family: VendorFamily::Skymedi,
-                                controller_vendor: VendorFamily::Skymedi
-                                    .controller_vendor()
-                                    .to_string(),
-                                controller_part: Some(part.clone()),
-                                controller_part_number: Some(part),
-                                chip_code: Some(format!("{:04X}", probe.info.code)),
-                                firmware: None,
-                                ce_count: probe.ce_count,
-                                channel_factor: probe.channel_factor,
-                                flash_ids: probe.flash_ids,
-                            });
-                        }
-                        Err(err) => vendor_probe_error = Some(err.to_string()),
-                    }
-                }
-                VendorFamily::Unknown => {}
-                other => {
-                    if matches!(selection, VendorProbeSelection::Family(_)) {
-                        vendor_probe_error = Some(format!(
-                            "vendor probe for {} is not implemented in this build",
-                            other.id()
-                        ));
-                    }
-                }
+                VendorProbeSelection::None => {}
             }
         }
     }
 
     let protocol_version = format!(
-        "{}.{:02}",
+        "{:x}.{:02x}",
         details.usb_version >> 8,
         details.usb_version & 0xFF
     );
@@ -577,23 +930,17 @@ pub async fn probe_device_with_options<T: UsbTransport>(
     }
 
     let database_matched = usb_match.is_some();
-    let database_url = usb_match
-        .map(|entry| entry.url.to_string())
-        .filter(|url| !url.is_empty());
-    let probe_family = vendor_result
-        .as_ref()
-        .map(|result| result.family)
-        .or_else(|| {
-            if selected_family != VendorFamily::Unknown {
-                Some(selected_family)
-            } else {
-                None
-            }
-        });
-    let tools_url = probe_family
-        .and_then(VendorFamily::tools_url)
-        .map(str::to_string)
-        .or_else(|| database_url.clone());
+    let probe_family = vendor_result.as_ref().map(|result| result.family).or_else(|| {
+        if selection == VendorProbeSelection::None {
+            None
+        } else if let VendorProbeSelection::Family(family) = selection {
+            Some(family)
+        } else if db_family != VendorFamily::Unknown {
+            Some(db_family)
+        } else {
+            None
+        }
+    });
 
     let manufacturer = inquiry.as_ref().map(|info| info.vendor.clone());
     let product_model = inquiry.as_ref().map(|info| info.product.clone());
@@ -656,8 +1003,6 @@ pub async fn probe_device_with_options<T: UsbTransport>(
         reported_capacity_bytes: capacity.map(|cap| cap.capacity_bytes),
         reported_capacity,
         database_matched,
-        database_url,
-        tools_url,
         vendor_family: probe_family.map(|family| family.id().to_string()),
         vendor_probe_error,
         scsi_error,
@@ -667,7 +1012,6 @@ pub async fn probe_device_with_options<T: UsbTransport>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::alcor::ALCOR_TOOLS_URL;
     use crate::bot::{parse_capacity, CBW_LEN, CSW_LEN, CSW_SIGNATURE};
     use crate::database::Database;
     use crate::report::{render_report_text, report_to_json};
@@ -744,7 +1088,6 @@ chip_vendor = "Alcor(安国)"
 chip_model = "AU6989"
 brand_vendor = "Generic"
 description = "Flash Disk"
-url = "http://bbs.mydigit.cn/read.php?tid=20620"
 tool_version = "2.0"
 [[flash]]
 flash_id = "98DE9493"
@@ -1106,11 +1449,6 @@ parts = [{ ce = 1, part = "TC58TEG6DDLTA00" }, { ce = 2, part = "TH58TEG7DDLBA4C
         assert_eq!(report.reported_capacity_bytes, Some(4_027_580_416));
         assert_eq!(report.reported_capacity.as_deref(), Some("3.75 GiB"));
         assert!(report.database_matched);
-        assert_eq!(
-            report.database_url.as_deref(),
-            Some("http://bbs.mydigit.cn/read.php?tid=20620")
-        );
-        assert_eq!(report.tools_url.as_deref(), Some(ALCOR_TOOLS_URL));
         assert!(report.vendor_probe_error.is_none());
         assert!(report.scsi_error.is_none());
         assert_eq!(report.flashes.len(), 1);
@@ -1123,7 +1461,7 @@ parts = [{ ce = 1, part = "TC58TEG6DDLTA00" }, { ce = 2, part = "TH58TEG7DDLBA4C
         assert!(text.contains("Description: USB Mass Storage Device(Generic Flash Disk)\n"));
         assert!(text.contains("Protocal Version: USB 2.00\n"));
         assert!(text.contains("Controller Part-Number: AU6989SN-GTA [EF01] - F/W FA00\n"));
-        assert!(text.contains("Tools on web:       http://dl.mydigit.net/special/up/alcor.html\n"));
+        assert!(!text.contains("Tools on web:"));
 
         let value: serde_json::Value =
             serde_json::from_str(&report_to_json(&report).unwrap()).unwrap();
@@ -1132,20 +1470,25 @@ parts = [{ ce = 1, part = "TC58TEG6DDLTA00" }, { ce = 2, part = "TH58TEG7DDLBA4C
         assert_eq!(value["flash_part_number"], "TC58TEG6DDLTA00");
         assert_eq!(value["flash_ce_label"], "1CE/Single Channel");
         assert_eq!(value["reported_capacity"], "3.75 GiB");
-        assert_eq!(value["tools_url"], ALCOR_TOOLS_URL);
+        assert!(value.get("tools_url").is_none());
 
-        // Verify the Alcor command CDBs were sent exactly as specified.
+        // Verify extended INQUIRY ran first, followed by the Alcor commands.
         let commands = &mock.commands;
-        assert_eq!(commands.len(), 5, "INQUIRY, CAPACITY, and 3 Alcor commands");
+        assert_eq!(
+            commands.len(),
+            6,
+            "INQUIRY, CAPACITY, extended INQUIRY, and 3 Alcor commands"
+        );
         assert_eq!(commands[0], vec![0x12, 0, 0, 0, 36, 0]);
         assert_eq!(commands[1], vec![0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        assert_eq!(commands[2], vec![0x9A]);
-        assert_eq!(commands[3], vec![0xFA, 0x0E, 0, 0, 0, 0, 0, 0]);
-        assert_eq!(commands[4], vec![0xFA, 0x00, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(commands[2], crate::bot::extended_inquiry_cdb().to_vec());
+        assert_eq!(commands[3], vec![0x9A]);
+        assert_eq!(commands[4], vec![0xFA, 0x0E, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(commands[5], vec![0xFA, 0x00, 0, 0, 0, 0, 0, 0]);
     }
 
     #[test]
-    fn no_vendor_probe_skips_alcor_and_uses_db_url() {
+    fn no_vendor_probe_skips_vendor_probes() {
         let db = sample_db();
         let mut mock = MockTransport::new();
         let report = block_on(probe_device(&mut mock, &sample_details(), Some(&db), false));
@@ -1153,10 +1496,6 @@ parts = [{ ce = 1, part = "TC58TEG6DDLTA00" }, { ce = 2, part = "TH58TEG7DDLBA4C
         assert!(report.controller_vendor.is_none());
         assert!(report.flashes.is_empty());
         assert!(report.vendor_probe_error.is_none());
-        assert_eq!(
-            report.tools_url.as_deref(),
-            Some("http://bbs.mydigit.cn/read.php?tid=20620")
-        );
         assert_eq!(mock.commands.len(), 2);
     }
 
@@ -1179,7 +1518,6 @@ parts = [{ ce = 1, part = "TC58TEG6DDLTA00" }, { ce = 2, part = "TH58TEG7DDLBA4C
             .unwrap_or("")
             .contains("status 1"));
         assert!(report.scsi_error.is_none());
-        assert_eq!(report.tools_url.as_deref(), Some(ALCOR_TOOLS_URL));
     }
 
     #[test]
@@ -1206,14 +1544,12 @@ parts = [{ ce = 1, part = "TC58TEG6DDLTA00" }, { ce = 2, part = "TH58TEG7DDLBA4C
     fn missing_database_never_uses_reported_capacity_for_flash_capacity() {
         let mut mock = MockTransport::new();
         let mut flash = flash_response();
-        // A Micron-prefixed ID with no NAND capacity-table entry.
-        flash[..6].copy_from_slice(&[0x2C, 0x64, 0x44, 0xB3, 0xAA, 0x55]);
+        // A Micron-prefixed ID with an unknown density byte (0xFF).
+        flash[..6].copy_from_slice(&[0x2C, 0xFF, 0x00, 0x00, 0xAA, 0x55]);
         mock.flash = flash;
         let report = block_on(probe_device(&mut mock, &sample_details(), None, true));
         assert!(!report.database_matched);
-        assert!(report.database_url.is_none());
-        assert_eq!(report.tools_url.as_deref(), Some(ALCOR_TOOLS_URL));
-        assert_eq!(report.flash_id.as_deref(), Some("2C6444B3AA55"));
+        assert_eq!(report.flash_id.as_deref(), Some("2CFF0000AA55"));
         assert_eq!(report.flash_vendor.as_deref(), Some("Micron"));
         assert!(report.flash_part_number.is_none());
         // Reported capacity stays diagnostic-only; it must never fill NAND capacity.
@@ -1221,7 +1557,7 @@ parts = [{ ce = 1, part = "TC58TEG6DDLTA00" }, { ce = 2, part = "TH58TEG7DDLBA4C
         assert!(report.flash_capacity.is_none());
         assert_eq!(
             report.flash_line.as_deref(),
-            Some("2C6444B3AA55 - Micron - 1CE/Single Channel -> Total Capacity = Unknown")
+            Some("2CFF0000AA55 - Micron - 1CE/Single Channel -> Total Capacity = Unknown")
         );
     }
 
@@ -1240,7 +1576,9 @@ parts = [{ ce = 1, part = "TC58TEG6DDLTA00" }, { ce = 2, part = "TH58TEG7DDLBA4C
         assert_eq!(nand_capacity_mb("98DE9493"), Some(8 * 1024));
         assert_eq!(nand_capacity_mb("98D7A032"), Some(4 * 1024));
         assert_eq!(nand_capacity_mb("2CA40832"), Some(32 * 1024));
-        assert_eq!(nand_capacity_mb("2C6444B3"), None);
+        assert_eq!(nand_capacity_mb("2C6444B3"), Some(8 * 1024));
+        assert_eq!(nand_capacity_mb("ADDE94EB"), Some(8 * 1024));
+        assert_eq!(nand_capacity_mb("2CFF0000"), None);
         assert_eq!(
             nand_capacity_display("98D7A032", 4, 1).as_deref(),
             Some("16GB")
@@ -1253,7 +1591,7 @@ parts = [{ ce = 1, part = "TC58TEG6DDLTA00" }, { ce = 2, part = "TH58TEG7DDLBA4C
             nand_capacity_display("2CA40832", 1, 1).as_deref(),
             Some("32GB")
         );
-        assert_eq!(nand_capacity_display("2C6444B3", 1, 1), None);
+        assert_eq!(nand_capacity_display("2CFF0000", 1, 1), None);
         assert_eq!(format_gib(4_027_580_416), "3.75 GiB");
         assert_eq!(UsbSpeed::High.label(), "High Speed");
         assert_eq!(UsbSpeed::SuperSpeed.label(), "SuperSpeed");
@@ -1277,7 +1615,6 @@ chip_vendor = "Phison(群联)"
 chip_model = "PS2251"
 brand_vendor = ""
 description = ""
-url = "http://dl.mydigit.net/special/up/phison.html"
 tool_version = ""
 [[flash]]
 flash_id = "2C6444B3"
@@ -1299,21 +1636,18 @@ parts = [{ ce = 1, part = "29F64G08CBAAA" }]
         );
         assert_eq!(report.flash_id.as_deref(), Some("2C6444B3AA55"));
         assert_eq!(report.flash_part_number.as_deref(), Some("29F64G08CBAAA"));
-        assert_eq!(
-            report.tools_url.as_deref(),
-            Some(VendorFamily::Phison.tools_url().unwrap())
-        );
         assert!(report.vendor_probe_error.is_none());
-        // INQUIRY, READ CAPACITY, then three Phison vendor commands.
-        assert_eq!(mock.commands.len(), 5);
-        assert_eq!(mock.commands[2], crate::phison::PHISON_CMD_INIT);
-        assert_eq!(mock.commands[3], crate::phison::PHISON_CMD_INFO);
-        assert_eq!(mock.commands[4], crate::phison::PHISON_CMD_FLASH);
+        // INQUIRY, READ CAPACITY, extended INQUIRY, then three Phison vendor commands.
+        assert_eq!(mock.commands.len(), 6);
+        assert_eq!(mock.commands[2], crate::bot::extended_inquiry_cdb().to_vec());
+        assert_eq!(mock.commands[3], crate::phison::PHISON_CMD_INIT);
+        assert_eq!(mock.commands[4], crate::phison::PHISON_CMD_INFO);
+        assert_eq!(mock.commands[5], crate::phison::PHISON_CMD_FLASH);
     }
 
     fn db_for_vendor(vendor: &str, vid: u16, pid: u16, flash_id: &str) -> Database {
         let text = format!(
-            "format_version = 1\ndate = \"2019-12-29\"\n[[usb]]\nvid = \"{:04X}\"\npid = \"{:04X}\"\nchip_vendor = \"{vendor}\"\nchip_model = \"test\"\nbrand_vendor = \"\"\ndescription = \"\"\nurl = \"\"\ntool_version = \"\"\n[[flash]]\nflash_id = \"{}\"\nkind = \"MLC\"\npage_size = \"16K\"\nparts = [{{ ce = 1, part = \"TESTPART\" }}]\n",
+            "format_version = 1\ndate = \"2019-12-29\"\n[[usb]]\nvid = \"{:04X}\"\npid = \"{:04X}\"\nchip_vendor = \"{vendor}\"\nchip_model = \"test\"\nbrand_vendor = \"\"\ndescription = \"\"\ntool_version = \"\"\n[[flash]]\nflash_id = \"{}\"\nkind = \"MLC\"\npage_size = \"16K\"\nparts = [{{ ce = 1, part = \"TESTPART\" }}]\n",
             vid, pid, flash_id
         );
         crate::database::parse_toml_database(&text).unwrap()
@@ -1336,7 +1670,7 @@ parts = [{ ce = 1, part = "29F64G08CBAAA" }]
         assert_eq!(report.flash_id.as_deref(), Some("2C6444B3"));
         assert_eq!(report.flash_part_number.as_deref(), Some("TESTPART"));
         assert!(report.vendor_probe_error.is_none());
-        assert_eq!(mock.commands.len(), 2 + 1 + 4);
+        assert_eq!(mock.commands.len(), 3 + 1 + 4);
     }
 
     #[test]
@@ -1421,11 +1755,6 @@ parts = [{ ce = 1, part = "29F64G08CBAAA" }]
             Some("98D7A03276D6 - KIOXIA TH58TEG7H2HBASC - 4CE/Single Channel [SLC-8K] -> Total Capacity = 16GB")
         );
         assert!(!report.database_matched);
-        assert!(report.database_url.is_none());
-        assert_eq!(
-            report.tools_url.as_deref(),
-            Some("http://dl.mydigit.net/special/up/smi.html")
-        );
         assert!(report.vendor_probe_error.is_none());
         assert_eq!(
             mock.commands,
@@ -1444,7 +1773,7 @@ parts = [{ ce = 1, part = "29F64G08CBAAA" }]
         assert!(text.contains(
             "Flash ID code:      98D7A03276D6 - KIOXIA TH58TEG7H2HBASC - 4CE/Single Channel [SLC-8K] -> Total Capacity = 16GB\n"
         ));
-        assert!(text.contains("Tools on web:       http://dl.mydigit.net/special/up/smi.html\n"));
+        assert!(!text.contains("Tools on web:"));
     }
 
     #[test]
@@ -1468,7 +1797,7 @@ parts = [{ ce = 1, part = "29F64G08CBAAA" }]
             report.description,
             "USB Mass Storage Device(Verbatim STORE N GO)"
         );
-        assert_eq!(report.protocol_version, "3.16");
+        assert_eq!(report.protocol_version, "3.10");
         assert_eq!(report.max_current_ma, Some(504));
         assert_eq!(report.device_vendor, "Verbatim");
         assert_eq!(report.device_name, "STORE N GO");
@@ -1501,10 +1830,6 @@ parts = [{ ce = 1, part = "29F64G08CBAAA" }]
         // NAND-derived Total Capacity line.
         assert_eq!(report.reported_capacity.as_deref(), Some("3.75 GiB"));
         assert!(!report.database_matched);
-        assert_eq!(
-            report.tools_url.as_deref(),
-            Some("http://dl.mydigit.net/special/up/smi.html")
-        );
         assert!(report.vendor_probe_error.is_none());
         assert_eq!(
             mock.commands,
@@ -1562,5 +1887,87 @@ parts = [{ ce = 1, part = "29F64G08CBAAA" }]
                 report.vendor_probe_error
             );
         }
+    }
+
+    #[test]
+    fn extended_inquiry_takes_precedence_over_stale_database_row() {
+        // Pretend the database wrongly lists 090C:1000 as Alcor; extended INQUIRY
+        // says "smi" and must win, matching ChipGenius's dispatcher order.
+        let db = db_for_vendor("Alcor(安国)", 0x090C, 0x1000, "98D7A032");
+        let mut details = sample_details();
+        details.vendor_id = 0x090C;
+        details.product_id = 0x1000;
+        let mut mock = MockTransport::new();
+        mock.smi_sm3267 = true;
+        let report = block_on(probe_device(&mut mock, &details, Some(&db), true));
+        assert_eq!(report.vendor_family.as_deref(), Some("smi"));
+        assert_eq!(report.controller_vendor.as_deref(), Some("SMI"));
+        assert_eq!(
+            report.controller_part_number.as_deref(),
+            Some("SM3267AE - ISP 170110-0AE")
+        );
+    }
+
+    #[test]
+    fn failed_unknown_probe_leaves_controller_empty() {
+        let mut details = sample_details();
+        details.vendor_id = 0xDEAD;
+        details.product_id = 0xBEEF;
+        details.device_version = 0x9999;
+        let mut mock = MockTransport::new();
+        mock.fail_vendor = true;
+        let report = block_on(probe_device(&mut mock, &details, None, true));
+        assert!(report.controller_vendor.is_none());
+        assert!(report.vendor_family.is_none());
+        assert!(report.vendor_probe_error.is_some());
+    }
+
+    #[test]
+    fn fallback_cascade_matches_chipgenius_order() {
+        let mut details = sample_details();
+        details.vendor_id = 0x1F75;
+        details.product_id = 0x0916;
+        details.device_version = 0x0100;
+        let inq = InquiryInfo {
+            vendor: "Innostor".into(),
+            product: "Ext. HDD".into(),
+            revision: "1.00".into(),
+        };
+        assert_eq!(
+            chipgenius_fallback_candidates(&details, Some(&inq)),
+            vec![VendorFamily::Innostor, VendorFamily::FirstChip]
+        );
+
+        let mut alcor_details = sample_details();
+        alcor_details.vendor_id = 0x058F;
+        alcor_details.product_id = 0x6387;
+        alcor_details.device_version = 0x0101;
+        let alcor_inq = InquiryInfo {
+            vendor: "Generic".into(),
+            product: "Flash Disk".into(),
+            revision: "8.07".into(),
+        };
+        assert_eq!(
+            chipgenius_fallback_candidates(&alcor_details, Some(&alcor_inq)),
+            vec![VendorFamily::Alcor, VendorFamily::FirstChip]
+        );
+
+        let mut netac_details = sample_details();
+        netac_details.vendor_id = 0x0DD8;
+        netac_details.product_id = 0x1000;
+        netac_details.device_version = 0x0100;
+        let netac_inq = InquiryInfo {
+            vendor: "Netac".into(),
+            product: "OnlyDisk".into(),
+            revision: "1.00".into(),
+        };
+        assert_eq!(
+            chipgenius_fallback_candidates(&netac_details, Some(&netac_inq)),
+            vec![
+                VendorFamily::Innostor,
+                VendorFamily::Netac,
+                VendorFamily::FirstChip
+            ]
+        );
     }
 }

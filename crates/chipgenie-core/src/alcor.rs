@@ -6,9 +6,6 @@ use std::fmt;
 use crate::bot::{Bot, BotError};
 use crate::transport::UsbTransport;
 
-/// URL shown for Alcor devices.
-pub const ALCOR_TOOLS_URL: &str = "http://dl.mydigit.net/special/up/alcor.html";
-
 /// Vendor command A: identify controller chip.
 pub const ALCOR_CMD_ID: [u8; 1] = [0x9A];
 /// Vendor command B: read firmware revision.
@@ -148,6 +145,8 @@ pub fn alcor_chip_part(chip_code: u16) -> String {
 }
 
 /// Map a flash ID vendor byte to a flash vendor name.
+///
+/// Mirrors ChipGenius's NAND vendor table (`0x425dfb`).
 pub fn alcor_flash_vendor(first_byte: u8) -> &'static str {
     match first_byte {
         0x98 => "KIOXIA",
@@ -156,6 +155,17 @@ pub fn alcor_flash_vendor(first_byte: u8) -> &'static str {
         0xEC => "Samsung",
         0x45 => "SanDisk",
         0x89 => "Intel",
+        0x20 => "ST",
+        0x07 => "Renesas",
+        0xC1 | 0x51 => "Infineon",
+        0xEF => "Winbond",
+        0x01 => "Spansion",
+        0x92 | 0x7F | 0xBF | 0xC8 => "PSMC",
+        0x9B => "YMTC",
+        0xC2 => "MXIC",
+        0xB5 => "Spectek",
+        0xF8 => "DoSilicon",
+        0x4A => "SMIC",
         _ => "Unknown",
     }
 }
@@ -394,6 +404,13 @@ mod tests {
         assert_eq!(alcor_flash_vendor(0xEC), "Samsung");
         assert_eq!(alcor_flash_vendor(0x45), "SanDisk");
         assert_eq!(alcor_flash_vendor(0x89), "Intel");
+        assert_eq!(alcor_flash_vendor(0x20), "ST");
+        assert_eq!(alcor_flash_vendor(0xEF), "Winbond");
+        assert_eq!(alcor_flash_vendor(0x9B), "YMTC");
+        assert_eq!(alcor_flash_vendor(0xC2), "MXIC");
+        assert_eq!(alcor_flash_vendor(0xF8), "DoSilicon");
+        assert_eq!(alcor_flash_vendor(0xB5), "Spectek");
         assert_eq!(alcor_flash_vendor(0x00), "Unknown");
+        assert_eq!(alcor_flash_vendor(0xFF), "Unknown");
     }
 }

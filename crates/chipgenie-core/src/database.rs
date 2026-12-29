@@ -69,8 +69,6 @@ pub struct UsbEntry {
     pub brand_vendor: Cow<'static, str>,
     /// Description/note column.
     pub description_or_note: Cow<'static, str>,
-    /// Tool/download URL column.
-    pub url: Cow<'static, str>,
     /// Tool version column.
     pub tool_version: Cow<'static, str>,
 }
@@ -164,7 +162,6 @@ embedded_database! {
             "chip_model": entry.get("chip_model", ""),
             "brand_vendor": entry.get("brand_vendor", ""),
             "description": entry.get("description", ""),
-            "url": entry.get("url", ""),
             "tool_version": entry.get("tool_version", ""),
         });
     }
@@ -224,7 +221,6 @@ embedded_database! {
                         chip_model: Cow::Borrowed($lit(row["chip_model"])$),
                         brand_vendor: Cow::Borrowed($lit(row["brand_vendor"])$),
                         description_or_note: Cow::Borrowed($lit(row["description"])$),
-                        url: Cow::Borrowed($lit(row["url"])$),
                         tool_version: Cow::Borrowed($lit(row["tool_version"])$),
                     },
                 }
@@ -352,8 +348,6 @@ struct TomlUsbEntry {
     #[serde(default)]
     description: String,
     #[serde(default)]
-    url: String,
-    #[serde(default)]
     tool_version: String,
 }
 
@@ -408,7 +402,6 @@ pub fn parse_toml_database(text: &str) -> Result<Database, DbError> {
             chip_model: Cow::Owned(entry.chip_model),
             brand_vendor: Cow::Owned(entry.brand_vendor),
             description_or_note: Cow::Owned(entry.description),
-            url: Cow::Owned(entry.url),
             tool_version: Cow::Owned(entry.tool_version),
         });
     }
@@ -486,7 +479,6 @@ chip_vendor = "Alcor(安国)"
 chip_model = "AU6989"
 brand_vendor = "Generic"
 description = "Flash Disk"
-url = "http://bbs.example/wild"
 tool_version = "tool-1.0"
 
 [[usb]]
@@ -496,7 +488,6 @@ chip_vendor = "Alcor"
 chip_model = "AU6989SN"
 brand_vendor = "Generic"
 description = "Exact Device"
-url = "http://example.test/exact"
 tool_version = "1.2"
 
 [[flash]]
@@ -513,8 +504,8 @@ parts = [{ ce = 1, part = "TC58TEG6DDLTA00" }, { ce = 2, part = "TH58TEG7DDLBA4C
         assert_eq!(db.usb_entries.len(), 2);
         assert_eq!(db.flash_entries.len(), 1);
         assert_eq!(
-            db.match_usb("058f", "6387").unwrap().url,
-            "http://example.test/exact"
+            db.match_usb("058f", "6387").unwrap().chip_model,
+            "AU6989SN"
         );
         assert_eq!(
             db.match_usb("058F", "9999").unwrap().chip_vendor,
