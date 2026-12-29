@@ -62,7 +62,8 @@ enum Command {
         #[arg(long, value_name = "VID:PID")]
         device: Option<String>,
         /// Path to chips.toml database (defaults to ./chips.toml,
-        /// next to the executable, data/chips.toml, or the embedded database).
+        /// next to the executable, data/chips.toml, or the embedded database
+        /// when built with the `embedded-db` feature).
         #[arg(long, value_name = "PATH")]
         db: Option<PathBuf>,
         /// Output one JSON object.
@@ -293,9 +294,22 @@ fn load_database(explicit: Option<&Path>) -> Result<(Option<Database>, Option<St
         }
     }
 
-    let db = Database::embedded();
-    let warning = last_error.map(|err| format!("{err}; using embedded database"));
-    Ok((Some(db), warning))
+    #[cfg(feature = "embedded-db")]
+    {
+        let db = Database::embedded();
+        let warning = last_error.map(|err| format!("{err}; using embedded database"));
+        Ok((Some(db), warning))
+    }
+    #[cfg(not(feature = "embedded-db"))]
+    {
+        let msg = match last_error {
+            Some(err) => {
+                format!("{err}; this build has no embedded database, provide a valid --db <path>")
+            }
+            None => "this build has no embedded database; pass --db <path> or place chips.toml in ./data/chips.toml or next to the executable".to_string(),
+        };
+        Err(msg)
+    }
 }
 
 fn normalize_flash_id(raw: &str) -> Result<String, String> {

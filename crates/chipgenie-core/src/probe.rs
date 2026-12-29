@@ -1705,6 +1705,7 @@ parts = [{ ce = 1, part = "29F64G08CBAAA" }]
         assert!(report.vendor_probe_error.is_none());
     }
 
+    #[cfg(feature = "embedded-db")]
     #[test]
     fn sm3267ae_auto_detects_from_extended_inquiry_and_matches_reference_report() {
         let db = Database::embedded();
@@ -1776,6 +1777,7 @@ parts = [{ ce = 1, part = "29F64G08CBAAA" }]
         assert!(!text.contains("Tools on web:"));
     }
 
+    #[cfg(feature = "embedded-db")]
     #[test]
     fn sm3265ab_auto_detects_smi_from_extended_inquiry_and_reports_nand_capacity() {
         let db = Database::embedded();

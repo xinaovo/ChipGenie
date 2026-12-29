@@ -62,17 +62,27 @@ and read-only at runtime. TOML is a better fit than SQLite here:
 
 ## Build and test
 
-Building `chipgenie-core` runs PyMeta, which embeds CPython to convert
-`data/chips.toml` into Rust static data at compile time. You need CPython
-**>= 3.12** and its development headers/library (PyO3 links against it). The
-`build.rs` script declares `data/chips.toml` as a build input, and invalid
-database rows fail compilation.
+Building with the default `embedded-db` feature runs PyMeta, which embeds
+CPython to convert `data/chips.toml` into Rust static data at compile time. You
+need CPython **>= 3.12** and its development headers/library (PyO3 links against
+it). The `build.rs` script declares `data/chips.toml` as a build input, and
+invalid database rows fail compilation.
 
 ```bash
 cd ChipGenie
 python3 --version   # must be >= 3.12
 cargo build --offline
 cargo test --offline
+```
+
+To build **without** the embedded database (no PyMeta/CPython required at build
+time; requires an external `chips.toml` via `--db` or one of the default search
+paths at runtime):
+
+```bash
+cd ChipGenie
+cargo build --offline --no-default-features -p chipgenie-cli
+cargo test --offline --no-default-features --workspace
 ```
 
 Binary: `ChipGenie/target/debug/chipgenie`

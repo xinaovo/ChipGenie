@@ -8,9 +8,13 @@ description = "Transport-agnostic protocol, database and rendering core for Chip
 [lib]
 doctest = false
 
+[features]
+default = ["embedded-db"]
+embedded-db = ["dep:pymeta"]
+
 [dependencies]
 hex = "=0.4.3"
-pymeta = "=1.1.0"
+pymeta = { version = "=1.1.0", optional = true }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 toml = "=0.5.11"
