@@ -160,6 +160,23 @@ fn probe_selected(
     let label = format!("{:04X}:{:04X}", info.vendor_id(), info.product_id());
     view.set_status(ProbeStatus::Probing(label), cx);
 
+    let all_msc_nodes: Vec<PathBuf> = {
+        #[cfg(target_os = "linux")]
+        {
+            state
+                .borrow()
+                .devices
+                .values()
+                .filter(|dev| is_mass_storage(dev))
+                .map(chipgenie_nusb::linux_device_node)
+                .collect()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            Vec::new()
+        }
+    };
+
     let probe_task = cx.background_executor().spawn(async move {
         if is_mass_storage(&info) {
             match probe_device_info_detailed(
@@ -173,7 +190,11 @@ fn probe_selected(
                     device_node: Some(node),
                     message,
                 }) => {
-                    elevate::grant_usb_device_access(&node)
+                    let mut nodes = all_msc_nodes;
+                    if !nodes.contains(&node) {
+                        nodes.push(node);
+                    }
+                    elevate::grant_usb_access_once(&nodes)
                         .map_err(|err| format!("{message}\n{err}"))?;
                     probe_device_info_detailed(
                         &info,

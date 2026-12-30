@@ -1,0 +1,8 @@
+# ChipGenie: allow the active local session user access to USB mass-storage devices
+ACTION=="remove", GOTO="chipgenie_end"
+SUBSYSTEM!="usb", GOTO="chipgenie_end"
+ENV{DEVTYPE}!="usb_device", GOTO="chipgenie_end"
+ATTR{bDeviceClass}=="08", TAG+="uaccess", GOTO="chipgenie_end"
+ENV{ID_USB_INTERFACES}=="", IMPORT{builtin}="usb_id"
+ENV{ID_USB_INTERFACES}=="*:08????:*", TAG+="uaccess"
+LABEL="chipgenie_end"
