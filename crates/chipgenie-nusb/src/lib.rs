@@ -2,8 +2,9 @@
 //! Shared `nusb` transport, enumeration, and Linux driver-guard helpers for
 //! `chipgenie-cli` and `chipgenie-desktop`.
 
+use std::fmt;
 use std::future::Future;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
@@ -205,43 +206,132 @@ pub fn inspect_config(
     })
 }
 
-/// Open a `nusb::Device` (optionally from a Linux usbfs character device node).
+/// Typed error returned by [`probe_device_info_detailed`] so GUI frontends can
+/// handle permission errors cleanly without parsing error strings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProbeError {
+    PermissionDenied {
+        message: String,
+        device_node: Option<PathBuf>,
+    },
+    Other(String),
+}
+
+impl fmt::Display for ProbeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ProbeError::PermissionDenied { message, .. } | ProbeError::Other(message) => {
+                f.write_str(message)
+            }
+        }
+    }
+}
+
+impl std::error::Error for ProbeError {}
+
+impl From<ProbeError> for String {
+    fn from(err: ProbeError) -> Self {
+        err.to_string()
+    }
+}
+
+/// Compute the Linux usbfs device node path (`/dev/bus/usb/BBB/AAA`) for `info`.
 #[cfg(target_os = "linux")]
-pub fn open_device(info: &DeviceInfo, usbfs_node: Option<&Path>) -> Result<Device, String> {
+pub fn linux_device_node(info: &DeviceInfo) -> PathBuf {
+    PathBuf::from(format!(
+        "/dev/bus/usb/{:03}/{:03}",
+        info.busnum(),
+        info.device_address()
+    ))
+}
+
+/// Open a `nusb::Device` (optionally from a Linux usbfs character device node),
+/// preserving permission-denied details.
+#[cfg(target_os = "linux")]
+pub fn open_device_detailed(
+    info: &DeviceInfo,
+    usbfs_node: Option<&Path>,
+) -> Result<Device, ProbeError> {
     if let Some(path) = usbfs_node {
         let file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
             .open(path)
-            .map_err(|err| format!("failed to open USB device node {}: {err}", path.display()))?;
+            .map_err(|err| {
+                let message = format!("failed to open USB device node {}: {err}", path.display());
+                if err.kind() == std::io::ErrorKind::PermissionDenied
+                    || err.raw_os_error() == Some(13)
+                {
+                    ProbeError::PermissionDenied {
+                        message,
+                        device_node: Some(path.to_path_buf()),
+                    }
+                } else {
+                    ProbeError::Other(message)
+                }
+            })?;
         let fd: std::os::fd::OwnedFd = file.into();
-        Device::from_fd(fd)
-            .wait()
-            .map_err(|err| format!("failed to open USB device from {}: {err}", path.display()))
+        Device::from_fd(fd).wait().map_err(|err| {
+            let message = format!("failed to open USB device from {}: {err}", path.display());
+            if err.kind() == nusb::ErrorKind::PermissionDenied || err.os_error() == Some(13) {
+                ProbeError::PermissionDenied {
+                    message,
+                    device_node: Some(path.to_path_buf()),
+                }
+            } else {
+                ProbeError::Other(message)
+            }
+        })
     } else {
         info.open().wait().map_err(|err| {
-            format!(
+            let message = format!(
                 "failed to open USB device {:04X}:{:04X}: {err}",
                 info.vendor_id(),
                 info.product_id()
-            )
+            );
+            if err.kind() == nusb::ErrorKind::PermissionDenied || err.os_error() == Some(13) {
+                ProbeError::PermissionDenied {
+                    message,
+                    device_node: Some(linux_device_node(info)),
+                }
+            } else {
+                ProbeError::Other(message)
+            }
         })
     }
 }
 
-/// Open a `nusb::Device`.
+/// Open a `nusb::Device`, preserving permission-denied details.
 #[cfg(not(target_os = "linux"))]
-pub fn open_device(info: &DeviceInfo, usbfs_node: Option<&Path>) -> Result<Device, String> {
+pub fn open_device_detailed(
+    info: &DeviceInfo,
+    usbfs_node: Option<&Path>,
+) -> Result<Device, ProbeError> {
     if usbfs_node.is_some() {
-        return Err("--linux-usbfs-node is only supported on Linux".to_string());
+        return Err(ProbeError::Other(
+            "--linux-usbfs-node is only supported on Linux".to_string(),
+        ));
     }
     info.open().wait().map_err(|err| {
-        format!(
+        let message = format!(
             "failed to open USB device {:04X}:{:04X}: {err}",
             info.vendor_id(),
             info.product_id()
-        )
+        );
+        if err.kind() == nusb::ErrorKind::PermissionDenied {
+            ProbeError::PermissionDenied {
+                message,
+                device_node: None,
+            }
+        } else {
+            ProbeError::Other(message)
+        }
     })
+}
+
+/// Open a `nusb::Device` (optionally from a Linux usbfs character device node).
+pub fn open_device(info: &DeviceInfo, usbfs_node: Option<&Path>) -> Result<Device, String> {
+    open_device_detailed(info, usbfs_node).map_err(String::from)
 }
 
 /// RAII guard that detaches the Linux kernel driver before claiming an
@@ -424,16 +514,17 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
     }
 }
 
-/// Open, inspect, probe, and release a `DeviceInfo`, returning a `DeviceReport`.
-pub fn probe_device_info(
+/// Open, inspect, probe, and release a `DeviceInfo`, returning a `DeviceReport`
+/// or a typed [`ProbeError`].
+pub fn probe_device_info_detailed(
     target: &DeviceInfo,
     db: Option<&Database>,
     probe_selection: VendorProbeSelection,
     usbfs_node: Option<&Path>,
-) -> Result<DeviceReport, String> {
+) -> Result<DeviceReport, ProbeError> {
     let preferred_interface = preferred_interface_number(target);
-    let device = open_device(target, usbfs_node)?;
-    let config = inspect_config(&device, preferred_interface)?;
+    let device = open_device_detailed(target, usbfs_node)?;
+    let config = inspect_config(&device, preferred_interface).map_err(ProbeError::Other)?;
 
     let speed = map_nusb_speed(target.speed()).or_else(|| map_nusb_speed(device.speed()));
     let details = DeviceDetails {
@@ -466,12 +557,31 @@ pub fn probe_device_info(
                 .claim_interface(config.interface_number)
                 .wait()
                 .map_err(|err| {
-                    format!(
+                    let message = format!(
                         "failed to claim interface {}: {err}",
                         config.interface_number
-                    )
+                    );
+                    if err.kind() == nusb::ErrorKind::PermissionDenied
+                        || err.os_error() == Some(13)
+                    {
+                        #[cfg(target_os = "linux")]
+                        let device_node = Some(
+                            usbfs_node
+                                .map(Path::to_path_buf)
+                                .unwrap_or_else(|| linux_device_node(target)),
+                        );
+                        #[cfg(not(target_os = "linux"))]
+                        let device_node = None;
+                        ProbeError::PermissionDenied {
+                            message,
+                            device_node,
+                        }
+                    } else {
+                        ProbeError::Other(message)
+                    }
                 })?;
-            let mut transport = NusbTransport::new(interface, out_address, in_address)?;
+            let mut transport =
+                NusbTransport::new(interface, out_address, in_address).map_err(ProbeError::Other)?;
             let report = block_on(probe_device_with_options(
                 &mut transport,
                 &details,
@@ -492,6 +602,16 @@ pub fn probe_device_info(
             )))
         }
     }
+}
+
+/// Open, inspect, probe, and release a `DeviceInfo`, returning a `DeviceReport`.
+pub fn probe_device_info(
+    target: &DeviceInfo,
+    db: Option<&Database>,
+    probe_selection: VendorProbeSelection,
+    usbfs_node: Option<&Path>,
+) -> Result<DeviceReport, String> {
+    probe_device_info_detailed(target, db, probe_selection, usbfs_node).map_err(String::from)
 }
 
 /// Build a descriptor-only `DeviceReport` without claiming any USB interface or

@@ -5,6 +5,7 @@
 )]
 //! Cross-platform GPUI desktop frontend for ChipGenie.
 
+mod elevate;
 mod tree;
 
 use std::collections::HashMap;
@@ -15,7 +16,7 @@ use std::sync::Arc;
 use chipgenie_core::{Database, VendorProbeSelection};
 use chipgenie_nusb::{
     inspect_device_descriptors, is_mass_storage, list_devices, parse_usbfs_bus_addr,
-    probe_device_info,
+    probe_device_info_detailed, ProbeError,
 };
 use chipgenie_ui::{ChipGenieView, ProbeStatus};
 use clap::Parser;
@@ -161,12 +162,29 @@ fn probe_selected(
 
     let probe_task = cx.background_executor().spawn(async move {
         if is_mass_storage(&info) {
-            probe_device_info(
+            match probe_device_info_detailed(
                 &info,
                 db.as_deref(),
                 VendorProbeSelection::Auto,
                 usbfs_node.as_deref(),
-            )
+            ) {
+                Ok(report) => Ok(report),
+                Err(ProbeError::PermissionDenied {
+                    device_node: Some(node),
+                    message,
+                }) => {
+                    elevate::grant_usb_device_access(&node)
+                        .map_err(|err| format!("{message}\n{err}"))?;
+                    probe_device_info_detailed(
+                        &info,
+                        db.as_deref(),
+                        VendorProbeSelection::Auto,
+                        usbfs_node.as_deref(),
+                    )
+                    .map_err(String::from)
+                }
+                Err(err) => Err(err.to_string()),
+            }
         } else {
             Ok(inspect_device_descriptors(
                 &info,

@@ -111,7 +111,12 @@ Packaging scripts under `packaging/`:
 
 - **Linux (AppImage):** `./packaging/linux/build_appimage.sh` (prepares
   `dist/ChipGenie.AppDir` and builds `dist/ChipGenie-*.AppImage` when
-  `appimagetool` is installed).
+  `appimagetool` is installed). When opening a USB mass-storage device fails
+  with `Permission denied` (error 13), `chipgenie-desktop` automatically
+  requests temporary read/write access to that device node via
+  `pkexec setfacl -m u:<uid>:rw <node>` instead of running the whole GUI or
+  AppImage FUSE mount as root. (Requires `polkit`/`pkexec` and `acl`/`setfacl`,
+  or a udev rule for passwordless access; the CLI never invokes `pkexec`.)
 - **macOS (`.app`):** `./packaging/macos/build_app.sh` (builds
   `dist/ChipGenie.app`).
 - **Windows (`.exe`):** `./packaging/windows/build_windows.ps1` (pass
