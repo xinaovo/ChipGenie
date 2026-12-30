@@ -31,7 +31,37 @@ cp "${ROOT_DIR}/packaging/linux/chipgenie.svg" "${APPDIR}/usr/share/icons/hicolo
 
 cat > "${APPDIR}/AppRun" <<'EOF'
 #!/usr/bin/env bash
+set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+SKIP_ELEVATE="${CHIPGENIE_NO_ELEVATE:-0}"
+for arg in "$@"; do
+    if [[ "${arg}" == "--no-elevate" ]]; then
+        SKIP_ELEVATE="1"
+    fi
+done
+
+if [[ "$(id -u)" -ne 0 && "${SKIP_ELEVATE}" != "1" && "${CHIPGENIE_ELEVATE_ATTEMPTED:-0}" != "1" ]]; then
+    if command -v pkexec >/dev/null 2>&1 && command -v env >/dev/null 2>&1; then
+        ENV_BIN="$(command -v env)"
+        ENV_ARGS=(CHIPGENIE_ELEVATE_ATTEMPTED=1 NO_AT_BRIDGE=1)
+        for var in DISPLAY XAUTHORITY WAYLAND_DISPLAY XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS XDG_SESSION_TYPE LANG; do
+            if [[ -n "${!var:-}" ]]; then
+                ENV_ARGS+=("${var}=${!var}")
+            fi
+        done
+        if [[ -z "${XAUTHORITY:-}" && -n "${HOME:-}" && -f "${HOME}/.Xauthority" ]]; then
+            ENV_ARGS+=("XAUTHORITY=${HOME}/.Xauthority")
+        fi
+        TARGET="${HERE}/usr/bin/chipgenie-desktop"
+        if [[ -n "${APPIMAGE:-}" && -f "${APPIMAGE}" ]]; then
+            ENV_ARGS+=(APPIMAGE_EXTRACT_AND_RUN=1)
+            TARGET="${APPIMAGE}"
+        fi
+        exec pkexec "${ENV_BIN}" "${ENV_ARGS[@]}" "${TARGET}" "$@"
+    fi
+fi
+
 exec "${HERE}/usr/bin/chipgenie-desktop" "$@"
 EOF
 chmod 755 "${APPDIR}/AppRun"

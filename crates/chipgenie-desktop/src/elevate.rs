@@ -1,60 +1,27 @@
 #![forbid(unsafe_code)]
-//! One-time privilege elevation for Linux USB mass-storage device nodes.
+//! Launch-time privilege elevation on Linux using `pkexec`.
 //!
-//! Instead of running the entire GUI (or AppImage FUSE mount) as root or
-//! prompting on every flash drive click, the desktop app runs one `pkexec`
-//! command when opening a USB device returns `PermissionDenied` (error 13):
-//!
-//! 1. Installs `/etc/udev/rules.d/70-chipgenie.rules` (`TAG+="uaccess"` for USB
-//!    mass-storage devices) and reloads/triggers udev so future plug-ins and
-//!    sessions work without prompting.
-//! 2. Applies `setfacl -m u:<uid>:rw` to all currently connected mass-storage
-//!    device nodes so every plugged-in drive works immediately with no race.
-//!
-//! Because only system binaries are executed via `pkexec`, this works reliably
-//! even from inside a user-owned AppImage FUSE mount and on Wayland sessions.
+//! When started as a non-root user on Linux, `chipgenie-desktop` re-launches
+//! itself via `pkexec` with display/session environment variables preserved so
+//! all USB device nodes can be opened without relying on udev rules or
+//! `setfacl`.
 
-#[cfg(target_os = "linux")]
-use std::os::unix::fs::FileTypeExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
 use std::process::Command;
 
+/// Environment variables forwarded through `pkexec` so the GUI can connect to
+/// the caller's Wayland/X11 session.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub const UDEV_RULE_PATH: &str = "/etc/udev/rules.d/70-chipgenie.rules";
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub const UDEV_RULE_CONTENT: &str = include_str!("../../../packaging/linux/70-chipgenie.rules");
-
-#[cfg(target_os = "linux")]
-const ELEVATE_SCRIPT: &str = r#"set -e
-uid="$1"
-write_rule="$2"
-shift 2
-if [ "$write_rule" = "1" ] && [ -d /etc/udev/rules.d ]; then
-    cat > /etc/udev/rules.d/70-chipgenie.rules <<'EOF'
-# ChipGenie: allow the active local session user access to USB mass-storage devices
-ACTION=="remove", GOTO="chipgenie_end"
-SUBSYSTEM!="usb", GOTO="chipgenie_end"
-ENV{DEVTYPE}!="usb_device", GOTO="chipgenie_end"
-ATTR{bDeviceClass}=="08", TAG+="uaccess", GOTO="chipgenie_end"
-ENV{ID_USB_INTERFACES}=="", IMPORT{builtin}="usb_id"
-ENV{ID_USB_INTERFACES}=="*:08????:*", TAG+="uaccess"
-LABEL="chipgenie_end"
-EOF
-    chmod 644 /etc/udev/rules.d/70-chipgenie.rules
-    if command -v udevadm >/dev/null 2>&1; then
-        udevadm control --reload-rules || true
-        udevadm trigger --subsystem-match=usb --property-match=DEVTYPE=usb_device --action=change || true
-    fi
-fi
-if command -v setfacl >/dev/null 2>&1; then
-    for node in "$@"; do
-        if [ -c "$node" ]; then
-            setfacl -m "u:${uid}:rw" "$node"
-        fi
-    done
-fi
-"#;
+pub const FORWARDED_ENV_VARS: &[&str] = &[
+    "DISPLAY",
+    "XAUTHORITY",
+    "WAYLAND_DISPLAY",
+    "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "XDG_SESSION_TYPE",
+    "LANG",
+];
 
 /// Parse the real UID from the contents of `/proc/self/status`.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -67,29 +34,40 @@ pub fn parse_real_uid(proc_status: &str) -> Option<u32> {
     None
 }
 
-/// Validate that `path` is a safe absolute path under `/dev/` without parent
-/// directory traversal.
+/// Build the `VAR=VALUE` list to pass to `env` inside `pkexec`, including
+/// `$HOME/.Xauthority` fallback when `XAUTHORITY` is unset.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub fn validate_device_node_path(path: &Path) -> Result<(), String> {
-    if !path.is_absolute() {
-        return Err(format!(
-            "USB device node path is not absolute: {}",
-            path.display()
-        ));
+pub fn collect_env_assignments<F>(mut get_var: F, is_appimage: bool) -> Vec<String>
+where
+    F: FnMut(&str) -> Option<String>,
+{
+    let mut vars = vec![
+        "CHIPGENIE_ELEVATE_ATTEMPTED=1".to_string(),
+        "NO_AT_BRIDGE=1".to_string(),
+    ];
+    let mut has_xauthority = false;
+    for name in FORWARDED_ENV_VARS {
+        if let Some(val) = get_var(name) {
+            if !val.is_empty() {
+                if *name == "XAUTHORITY" {
+                    has_xauthority = true;
+                }
+                vars.push(format!("{name}={val}"));
+            }
+        }
     }
-    if !path.starts_with("/dev") {
-        return Err(format!(
-            "refusing to change ACL on path outside /dev: {}",
-            path.display()
-        ));
+    if !has_xauthority {
+        if let Some(home) = get_var("HOME") {
+            let xauth = Path::new(&home).join(".Xauthority");
+            if xauth.is_file() {
+                vars.push(format!("XAUTHORITY={}", xauth.display()));
+            }
+        }
     }
-    if path.components().any(|c| matches!(c, Component::ParentDir)) {
-        return Err(format!(
-            "refusing to change ACL on path containing '..': {}",
-            path.display()
-        ));
+    if is_appimage {
+        vars.push("APPIMAGE_EXTRACT_AND_RUN=1".to_string());
     }
-    Ok(())
+    vars
 }
 
 /// Find the first existing executable path from `candidates`, or look up `name`
@@ -112,24 +90,19 @@ fn find_system_tool(candidates: &[&str], name: &str) -> Option<PathBuf> {
     None
 }
 
-/// Authenticate once via `pkexec` to install the ChipGenie udev `uaccess` rule
-/// (for future plug-ins and sessions) and grant immediate `rw` ACL access to
-/// all specified USB mass-storage device nodes.
+/// Re-launch the current desktop binary (or AppImage) as root via `pkexec` if
+/// running as a non-root user on Linux.
+///
+/// Returns `Ok(Some(exit_code))` if `pkexec` was executed (the caller should
+/// exit with that code), or `Ok(None)` if elevation was skipped because we are
+/// already root, disabled, or `pkexec` is unavailable.
 #[cfg(target_os = "linux")]
-pub fn grant_usb_access_once(nodes: &[PathBuf]) -> Result<(), String> {
-    let mut validated = Vec::with_capacity(nodes.len());
-    for node in nodes {
-        validate_device_node_path(node)?;
-        let meta = match std::fs::symlink_metadata(node) {
-            Ok(meta) => meta,
-            Err(_) => continue,
-        };
-        if !meta.file_type().is_char_device() {
-            continue;
-        }
-        if !validated.contains(node) {
-            validated.push(node.clone());
-        }
+pub fn reexec_as_root_if_needed(no_elevate_flag: bool) -> Result<Option<i32>, String> {
+    if no_elevate_flag
+        || std::env::var("CHIPGENIE_NO_ELEVATE").as_deref() == Ok("1")
+        || std::env::var("CHIPGENIE_ELEVATE_ATTEMPTED").as_deref() == Ok("1")
+    {
+        return Ok(None);
     }
 
     let status_text = std::fs::read_to_string("/proc/self/status")
@@ -137,69 +110,53 @@ pub fn grant_usb_access_once(nodes: &[PathBuf]) -> Result<(), String> {
     let uid = parse_real_uid(&status_text)
         .ok_or_else(|| "failed to determine current user ID from /proc/self/status".to_string())?;
     if uid == 0 {
-        return Err(
-            "already running as root but permission was denied for the USB device node."
-                .to_string(),
-        );
+        return Ok(None);
     }
 
-    let pkexec = find_system_tool(&["/usr/bin/pkexec", "/bin/pkexec"], "pkexec").ok_or_else(|| {
-        "Permission denied (error 13). Install polkit (pkexec), install 70-chipgenie.rules into /etc/udev/rules.d/, or run with sudo."
-            .to_string()
-    })?;
-    let sh = find_system_tool(&["/bin/sh", "/usr/bin/sh"], "sh")
-        .ok_or_else(|| "System shell /bin/sh not found.".to_string())?;
+    let Some(pkexec) = find_system_tool(&["/usr/bin/pkexec", "/bin/pkexec"], "pkexec") else {
+        eprintln!("chipgenie-desktop: pkexec not found; continuing without root elevation");
+        return Ok(None);
+    };
+    let Some(env_bin) = find_system_tool(&["/usr/bin/env", "/bin/env"], "env") else {
+        return Err("System binary 'env' not found.".to_string());
+    };
 
-    let rule_up_to_date = std::fs::read_to_string(UDEV_RULE_PATH)
-        .map(|existing| existing == UDEV_RULE_CONTENT)
-        .unwrap_or(false);
-    let write_rule = if rule_up_to_date { "0" } else { "1" };
+    let appimage_path = std::env::var_os("APPIMAGE")
+        .map(PathBuf::from)
+        .filter(|p| p.is_file());
+    let is_appimage = appimage_path.is_some();
+    let target = match appimage_path {
+        Some(p) => p,
+        None => std::env::current_exe()
+            .map_err(|err| format!("failed to locate current executable: {err}"))?,
+    };
 
-    let mut cmd = Command::new(&pkexec);
-    cmd.arg(&sh)
-        .arg("-c")
-        .arg(ELEVATE_SCRIPT)
-        .arg("chipgenie-elevate")
-        .arg(uid.to_string())
-        .arg(write_rule);
-    for node in &validated {
-        cmd.arg(node);
+    let env_vars = collect_env_assignments(|name| std::env::var(name).ok(), is_appimage);
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+
+    let mut cmd = Command::new(pkexec);
+    cmd.arg(env_bin);
+    for var in env_vars {
+        cmd.arg(var);
     }
+    cmd.arg(target);
+    cmd.args(args);
 
-    let output = cmd
-        .output()
-        .map_err(|err| format!("failed to run pkexec: {err}"))?;
-
-    if output.status.success() {
-        return Ok(());
-    }
-
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    match output.status.code() {
-        Some(126) => Err("Authorization cancelled.".to_string()),
-        Some(code) => {
-            if stderr.is_empty() {
-                Err(format!(
-                    "Failed to grant USB access (pkexec exited with status {code})."
-                ))
-            } else {
-                Err(format!(
-                    "Failed to grant USB access (pkexec status {code}): {stderr}"
-                ))
-            }
-        }
-        None => Err("pkexec terminated by signal while granting USB access.".to_string()),
-    }
+    let status = cmd
+        .status()
+        .map_err(|err| format!("failed to launch pkexec: {err}"))?;
+    Ok(Some(status.code().unwrap_or(1)))
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn grant_usb_access_once(_nodes: &[PathBuf]) -> Result<(), String> {
-    Err("Automatic USB privilege elevation is only implemented on Linux.".to_string())
+pub fn reexec_as_root_if_needed(_no_elevate_flag: bool) -> Result<Option<i32>, String> {
+    Ok(None)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
 
     #[test]
     fn parses_real_uid_from_proc_status() {
@@ -209,20 +166,20 @@ mod tests {
     }
 
     #[test]
-    fn validates_device_node_paths() {
-        assert!(validate_device_node_path(Path::new("/dev/bus/usb/001/017")).is_ok());
-        assert!(validate_device_node_path(Path::new("/dev/vboxusb/001/017")).is_ok());
-        assert!(validate_device_node_path(Path::new("dev/bus/usb/001/017")).is_err());
-        assert!(validate_device_node_path(Path::new("/tmp/fake")).is_err());
-        assert!(validate_device_node_path(Path::new("/dev/bus/../../etc/passwd")).is_err());
-    }
+    fn forwards_display_vars_and_appimage_flag() {
+        let mut map = HashMap::new();
+        map.insert("DISPLAY", ":0");
+        map.insert("WAYLAND_DISPLAY", "wayland-0");
+        map.insert("XDG_RUNTIME_DIR", "/run/user/1000");
+        map.insert("SECRET_TOKEN", "should-not-forward");
 
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn embedded_script_matches_udev_rule_file() {
-        assert!(ELEVATE_SCRIPT.contains(UDEV_RULE_CONTENT.trim()));
-        assert!(UDEV_RULE_CONTENT.contains("IMPORT{builtin}=\"usb_id\""));
-        assert!(UDEV_RULE_CONTENT.contains("*:08????:*"));
-        assert!(UDEV_RULE_CONTENT.contains("TAG+=\"uaccess\""));
+        let vars = collect_env_assignments(|k| map.get(k).map(|v| (*v).to_string()), true);
+        let has = |expected: &str| vars.iter().any(|v| v == expected);
+        assert!(has("CHIPGENIE_ELEVATE_ATTEMPTED=1"));
+        assert!(has("DISPLAY=:0"));
+        assert!(has("WAYLAND_DISPLAY=wayland-0"));
+        assert!(has("XDG_RUNTIME_DIR=/run/user/1000"));
+        assert!(has("APPIMAGE_EXTRACT_AND_RUN=1"));
+        assert!(!vars.iter().any(|v| v.starts_with("SECRET_TOKEN=")));
     }
 }

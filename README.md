@@ -111,13 +111,12 @@ Packaging scripts under `packaging/`:
 
 - **Linux (AppImage):** `./packaging/linux/build_appimage.sh` (prepares
   `dist/ChipGenie.AppDir` and builds `dist/ChipGenie-*.AppImage` when
-  `appimagetool` is installed). On first `Permission denied` (error 13) for a
-  USB mass-storage device, `chipgenie-desktop` authenticates once via `pkexec`
-  to install `/etc/udev/rules.d/70-chipgenie.rules` (`TAG+="uaccess"` so future
-  plug-ins and sessions work without prompting) and applies
-  `setfacl -m u:<uid>:rw` to all currently connected mass-storage nodes for
-  immediate access. You can also install
-  `packaging/linux/70-chipgenie.rules` manually. The CLI never invokes `pkexec`.
+  `appimagetool` is installed). On launch as a non-root user, `AppRun` and
+  `chipgenie-desktop` authenticate once via `pkexec` and run as root (with
+  display/session environment variables preserved and `APPIMAGE_EXTRACT_AND_RUN=1`
+  for AppImages) so all USB devices are accessible without udev rules or
+  `setfacl`. Pass `--no-elevate` (or `CHIPGENIE_NO_ELEVATE=1`) to skip
+  elevation. The CLI never invokes `pkexec`.
 - **macOS (`.app`):** `./packaging/macos/build_app.sh` (builds
   `dist/ChipGenie.app`).
 - **Windows (`.exe`):** `./packaging/windows/build_windows.ps1` (pass

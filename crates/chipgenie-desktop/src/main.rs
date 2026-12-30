@@ -16,7 +16,7 @@ use std::sync::Arc;
 use chipgenie_core::{Database, VendorProbeSelection};
 use chipgenie_nusb::{
     inspect_device_descriptors, is_mass_storage, list_devices, parse_usbfs_bus_addr,
-    probe_device_info_detailed, ProbeError,
+    probe_device_info,
 };
 use chipgenie_ui::{ChipGenieView, ProbeStatus};
 use clap::Parser;
@@ -38,6 +38,11 @@ struct Args {
     #[cfg(unix)]
     #[arg(long = "linux-usbfs-node", hide = true, value_name = "PATH")]
     linux_usbfs_node: Option<PathBuf>,
+
+    /// Do not re-launch as root via pkexec on Linux.
+    #[cfg(target_os = "linux")]
+    #[arg(long = "no-elevate")]
+    no_elevate: bool,
 }
 
 struct DesktopState {
@@ -160,52 +165,14 @@ fn probe_selected(
     let label = format!("{:04X}:{:04X}", info.vendor_id(), info.product_id());
     view.set_status(ProbeStatus::Probing(label), cx);
 
-    let all_msc_nodes: Vec<PathBuf> = {
-        #[cfg(target_os = "linux")]
-        {
-            state
-                .borrow()
-                .devices
-                .values()
-                .filter(|dev| is_mass_storage(dev))
-                .map(chipgenie_nusb::linux_device_node)
-                .collect()
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            Vec::new()
-        }
-    };
-
     let probe_task = cx.background_executor().spawn(async move {
         if is_mass_storage(&info) {
-            match probe_device_info_detailed(
+            probe_device_info(
                 &info,
                 db.as_deref(),
                 VendorProbeSelection::Auto,
                 usbfs_node.as_deref(),
-            ) {
-                Ok(report) => Ok(report),
-                Err(ProbeError::PermissionDenied {
-                    device_node: Some(node),
-                    message,
-                }) => {
-                    let mut nodes = all_msc_nodes;
-                    if !nodes.contains(&node) {
-                        nodes.push(node);
-                    }
-                    elevate::grant_usb_access_once(&nodes)
-                        .map_err(|err| format!("{message}\n{err}"))?;
-                    probe_device_info_detailed(
-                        &info,
-                        db.as_deref(),
-                        VendorProbeSelection::Auto,
-                        usbfs_node.as_deref(),
-                    )
-                    .map_err(String::from)
-                }
-                Err(err) => Err(err.to_string()),
-            }
+            )
         } else {
             Ok(inspect_device_descriptors(
                 &info,
@@ -227,6 +194,17 @@ fn probe_selected(
 
 fn main() {
     let args = Args::parse();
+    #[cfg(target_os = "linux")]
+    {
+        match elevate::reexec_as_root_if_needed(args.no_elevate) {
+            Ok(Some(code)) => std::process::exit(code),
+            Ok(None) => {}
+            Err(err) => {
+                eprintln!("chipgenie-desktop: elevation error: {err}");
+                std::process::exit(1);
+            }
+        }
+    }
     #[cfg(unix)]
     let usbfs_node = args.linux_usbfs_node;
     #[cfg(not(unix))]
