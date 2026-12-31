@@ -351,6 +351,8 @@ pub struct ChipGenieView {
     dragging_info_scroll: Option<DragScrollbar>,
     info_scroll_handle: ScrollHandle,
     tree_scroll_handle: ScrollHandle,
+    needs_scrollbar_refresh: bool,
+    last_viewport: (f32, f32),
     nodes: Vec<UsbTreeNode>,
     selected_id: Option<String>,
     status: ProbeStatus,
@@ -378,6 +380,8 @@ impl ChipGenieView {
             dragging_info_scroll: None,
             info_scroll_handle: ScrollHandle::new(),
             tree_scroll_handle: ScrollHandle::new(),
+            needs_scrollbar_refresh: false,
+            last_viewport: (0.0, 0.0),
             nodes: Vec::new(),
             selected_id: None,
             status: ProbeStatus::Idle,
@@ -456,11 +460,13 @@ impl ChipGenieView {
     pub fn set_status(&mut self, status: ProbeStatus, cx: &mut Context<Self>) {
         self.status = status;
         self.info_scroll_handle.set_offset(gpui::point(px(0.0), px(0.0)));
+        self.needs_scrollbar_refresh = true;
         cx.notify();
     }
 
     pub fn set_notice(&mut self, notice: Option<String>, cx: &mut Context<Self>) {
         self.notice = notice;
+        self.needs_scrollbar_refresh = true;
         cx.notify();
     }
 
@@ -621,6 +627,7 @@ impl ChipGenieView {
                             this.lang_menu_open = false;
                             if this.language != opt {
                                 this.language = opt;
+                                this.needs_scrollbar_refresh = true;
                                 if let Some(cb) = this.on_language_change.take() {
                                     cb(opt, this, window, cx);
                                     this.on_language_change = Some(cb);
@@ -697,21 +704,19 @@ impl ChipGenieView {
                     )),
             );
 
-        let mut list = div()
-            .id("usb-tree-scroll")
-            .track_scroll(&self.tree_scroll_handle)
-            .flex_1()
-            .min_h(px(0.0))
+        let mut list_content = div()
             .w_full()
+            .min_w(px(0.0))
+            .flex_shrink_0()
             .flex()
             .flex_col()
-            .overflow_y_scroll()
             .p(px(6.0))
             .gap(px(2.0));
 
         if self.nodes.is_empty() {
-            list = list.child(
+            list_content = list_content.child(
                 div()
+                    .flex_shrink_0()
                     .px(px(8.0))
                     .py(px(8.0))
                     .text_size(px(13.0))
@@ -736,6 +741,7 @@ impl ChipGenieView {
                     .id(SharedString::from(format!("node-{idx}")))
                     .w_full()
                     .min_w(px(0.0))
+                    .flex_shrink_0()
                     .pl(indent)
                     .pr(px(8.0))
                     .py(px(6.0))
@@ -768,9 +774,18 @@ impl ChipGenieView {
                         }));
                 }
 
-                list = list.child(row);
+                list_content = list_content.child(row);
             }
         }
+
+        let list = div()
+            .id("usb-tree-scroll")
+            .track_scroll(&self.tree_scroll_handle)
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .overflow_y_scroll()
+            .child(list_content);
 
         div()
             .w(px(effective_width))
@@ -918,24 +933,21 @@ impl ChipGenieView {
             ));
         }
 
-        let mut body = div()
-            .id("device-info-scroll")
-            .track_scroll(&self.info_scroll_handle)
-            .flex_1()
-            .min_h(px(0.0))
+        let mut content = div()
+            .w_full()
             .min_w(px(0.0))
-            .h_full()
+            .flex_shrink_0()
             .flex()
             .flex_col()
-            .overflow_y_scroll()
             .p(px(12.0))
             .gap(px(10.0));
 
         if let Some(ref notice) = self.notice {
-            body = body.child(
+            content = content.child(
                 div()
                     .w_full()
                     .min_w(px(0.0))
+                    .flex_shrink_0()
                     .px(px(12.0))
                     .py(px(8.0))
                     .rounded(px(4.0))
@@ -955,16 +967,18 @@ impl ChipGenieView {
                 } else {
                     lang.prompt_select_web()
                 };
-                body = body.child(
+                content = content.child(
                     div()
+                        .flex_shrink_0()
                         .text_size(px(13.0))
                         .text_color(rgb(COLOR_TEXT))
                         .child(prompt),
                 );
             }
             ProbeStatus::Probing(label) => {
-                body = body.child(
+                content = content.child(
                     div()
+                        .flex_shrink_0()
                         .text_size(px(13.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(COLOR_LABEL))
@@ -972,10 +986,11 @@ impl ChipGenieView {
                 );
             }
             ProbeStatus::Error(err) => {
-                body = body.child(
+                content = content.child(
                     div()
                         .w_full()
                         .min_w(px(0.0))
+                        .flex_shrink_0()
                         .px(px(12.0))
                         .py(px(10.0))
                         .rounded(px(4.0))
@@ -993,6 +1008,7 @@ impl ChipGenieView {
                     let mut card = div()
                         .w_full()
                         .min_w(px(0.0))
+                        .flex_shrink_0()
                         .flex()
                         .flex_col()
                         .rounded(px(6.0))
@@ -1004,6 +1020,7 @@ impl ChipGenieView {
                     card = card.child(
                         div()
                             .w_full()
+                            .flex_shrink_0()
                             .px(px(12.0))
                             .py(px(6.0))
                             .bg(rgb(COLOR_ROW))
@@ -1025,6 +1042,7 @@ impl ChipGenieView {
                         let mut row_el = div()
                             .w_full()
                             .min_w(px(0.0))
+                            .flex_shrink_0()
                             .flex()
                             .px(px(12.0))
                             .py(px(6.0))
@@ -1063,10 +1081,23 @@ impl ChipGenieView {
                         card = card.child(row_el);
                     }
 
-                    body = body.child(card);
+                    content = content.child(card);
                 }
             }
         }
+
+        let body = div()
+            .id("device-info-scroll")
+            .track_scroll(&self.info_scroll_handle)
+            .flex_1()
+            .h_full()
+            .min_h(px(0.0))
+            .min_w(px(0.0))
+            .overflow_y_scroll()
+            .on_scroll(cx.listener(|_this, _event, _window, cx| {
+                cx.notify();
+            }))
+            .child(content);
 
         let mut scroll_area = div()
             .flex_1()
@@ -1104,7 +1135,22 @@ impl ChipGenieView {
 
 impl Render for ChipGenieView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let viewport_w = f32::from(window.viewport_size().width);
+        let vp = window.viewport_size();
+        let viewport_w = f32::from(vp.width);
+        let viewport_h = f32::from(vp.height);
+        if (viewport_w - self.last_viewport.0).abs() > 0.5
+            || (viewport_h - self.last_viewport.1).abs() > 0.5
+        {
+            self.last_viewport = (viewport_w, viewport_h);
+            self.needs_scrollbar_refresh = true;
+        }
+        if self.needs_scrollbar_refresh {
+            self.needs_scrollbar_refresh = false;
+            let weak = cx.entity().downgrade();
+            window.on_next_frame(move |_window, cx| {
+                let _ = weak.update(cx, |_this, cx| cx.notify());
+            });
+        }
         let effective_tree_w = clamp_tree_width(self.tree_width, viewport_w);
 
         let mut root = div()
