@@ -295,6 +295,14 @@ pub fn build_report_sections(report: &DeviceReport, lang: Language) -> Vec<InfoS
 
     // 5. Diagnostics
     let mut diag_rows = Vec::new();
+    if chipgenie_core::needs_firstchip_u3_replug_note(report) {
+        push_non_empty(
+            &mut diag_rows,
+            lang.notice(),
+            lang.firstchip_u3_replug_note().to_string(),
+            InfoTone::Warning,
+        );
+    }
     if let Some(ref err) = report.vendor_probe_error {
         push_non_empty(&mut diag_rows, lang.vendor_probe_error(), err.clone(), InfoTone::Error);
     }
@@ -1363,5 +1371,29 @@ mod tests {
         assert_eq!(clamp_tree_width(340.0, 980.0), 340.0);
         assert_eq!(clamp_tree_width(100.0, 980.0), MIN_TREE_WIDTH);
         assert_eq!(clamp_tree_width(600.0, 620.0), 334.0);
+    }
+
+    #[test]
+    fn shows_firstchip_u3_replug_notice_in_diagnostics() {
+        let mut report = sample_report();
+        report.vendor_id = "346D".to_string();
+        report.product_id = "5678".to_string();
+        report.controller_vendor = Some("FirstChip".to_string());
+        report.controller_part = Some("FC3379/ZC3281AB".to_string());
+        report.controller_part_number = Some("FC3379/ZC3281AB".to_string());
+
+        let en = build_report_sections(&report, Language::En);
+        let en_diag = en.iter().find(|s| s.title == "Diagnostics").unwrap();
+        assert!(en_diag
+            .rows
+            .iter()
+            .any(|r| r.label == "Note" && r.tone == InfoTone::Warning && r.value.contains("replug")));
+
+        let zh = build_report_sections(&report, Language::ZhCn);
+        let zh_diag = zh.iter().find(|s| s.title == "诊断信息").unwrap();
+        assert!(zh_diag
+            .rows
+            .iter()
+            .any(|r| r.label == "提示" && r.tone == InfoTone::Warning && r.value.contains("重新插入")));
     }
 }

@@ -82,9 +82,9 @@ pub use probe::{
     VendorProbeSelection,
 };
 pub use report::{
-    decode_db_report, decode_db_to_json, list_to_json, render_decode_db_text, render_list_text,
-    render_report_text, report_to_json, DecodeDbReport, DeviceReport, FlashInfo, FlashMatchReport,
-    FlashPartReport, InterfaceSummary, UsbDeviceSummary,
+    decode_db_report, decode_db_to_json, list_to_json, needs_firstchip_u3_replug_note,
+    render_decode_db_text, render_list_text, render_report_text, report_to_json, DecodeDbReport,
+    DeviceReport, FlashInfo, FlashMatchReport, FlashPartReport, InterfaceSummary, UsbDeviceSummary,
 };
 pub use silicongo::{
     parse_silicongo_flash_response, parse_silicongo_info_response, probe_silicongo, SiliconGoError,

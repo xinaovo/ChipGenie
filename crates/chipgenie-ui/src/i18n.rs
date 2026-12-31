@@ -328,6 +328,20 @@ impl Language {
         }
     }
 
+    pub const fn notice(self) -> &'static str {
+        match self {
+            Language::En => "Note",
+            Language::ZhCn => "提示",
+        }
+    }
+
+    pub const fn firstchip_u3_replug_note(self) -> &'static str {
+        match self {
+            Language::En => "FirstChip USB 3.0 (FC3379/ZC3281) controllers may enter an unresponsive mode after vendor probing; unplug and replug the drive to use it normally.",
+            Language::ZhCn => "一芯 USB 3.0（FC3379/ZC3281）主控在探测后可能进入无响应状态；如需继续正常使用，请拔出并重新插入 U 盘。",
+        }
+    }
+
     pub const fn unknown(self) -> &'static str {
         match self {
             Language::En => "Unknown",

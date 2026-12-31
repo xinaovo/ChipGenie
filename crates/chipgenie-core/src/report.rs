@@ -251,6 +251,27 @@ pub fn decode_db_report(db: &Database, flash_id: Option<&str>) -> DecodeDbReport
     }
 }
 
+/// Return true when a report corresponds to a FirstChip USB 3.0 controller
+/// (`FC3379` / `ZC3281`) that may become unresponsive after vendor probing and
+/// require unplugging and replugging to resume normal use.
+pub fn needs_firstchip_u3_replug_note(report: &DeviceReport) -> bool {
+    let is_firstchip = report.vendor_family.as_deref() == Some("firstchip")
+        || report
+            .controller_vendor
+            .as_deref()
+            .is_some_and(|v| v.eq_ignore_ascii_case("FirstChip"));
+    let part = report
+        .controller_part_number
+        .as_deref()
+        .or(report.controller_part.as_deref())
+        .unwrap_or("");
+    let is_u3_part = part.contains("FC3379") || part.contains("ZC3281") || part.contains("FC3281");
+    let is_u3_link = report.speed.starts_with("SuperSpeed");
+    let is_default_vid_pid = report.vendor_id.eq_ignore_ascii_case("346D")
+        && report.product_id.eq_ignore_ascii_case("5678");
+    is_u3_part || (is_firstchip && (is_u3_link || is_default_vid_pid))
+}
+
 /// Render the reference-style human report for `info`.
 pub fn render_report_text(report: &DeviceReport) -> String {
     let mut blocks: Vec<String> = Vec::new();
@@ -318,6 +339,12 @@ pub fn render_report_text(report: &DeviceReport) -> String {
     }
     if let Some(err) = &report.scsi_error {
         blocks.push(format!("SCSI error: {err}"));
+    }
+    if needs_firstchip_u3_replug_note(report) {
+        blocks.push(
+            "Note: FirstChip USB 3.0 (FC3379/ZC3281) controllers may enter an unresponsive mode after vendor probing; unplug and replug the drive to use it normally."
+                .to_string(),
+        );
     }
 
     let mut out = blocks.join("\n\n");
@@ -513,6 +540,19 @@ mod tests {
         assert_eq!(value["flashes"][0]["flash_id"], "98DE94937650");
         assert_eq!(value["flashes"][0]["vendor"], "KIOXIA");
         assert_eq!(value["flashes"][0]["part_number"], "TC58TEG6DDLTA00");
+    }
+
+    #[test]
+    fn firstchip_u3_report_includes_replug_note() {
+        let mut report = sample_report();
+        report.vendor_id = "346D".to_string();
+        report.product_id = "5678".to_string();
+        report.controller_vendor = Some("FirstChip".to_string());
+        report.controller_part = Some("FC3379/ZC3281AB".to_string());
+        report.controller_part_number = Some("FC3379/ZC3281AB".to_string());
+        assert!(needs_firstchip_u3_replug_note(&report));
+        let text = render_report_text(&report);
+        assert!(text.contains("unplug and replug"));
     }
 
     #[test]
