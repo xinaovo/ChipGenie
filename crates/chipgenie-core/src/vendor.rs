@@ -34,7 +34,7 @@ pub enum VendorFamily {
     ICreate,
     /// FirstChip.
     FirstChip,
-    /// IS918 / Innostor-derived controller family (BW / Buildwin).
+    /// IS918 / IS919 controller family (Innostor / ASolid; legacy internal tag `BW`/`BWSE`).
     Is918,
     /// Netac (`F5` vendor probe).
     Netac,
@@ -122,6 +122,24 @@ impl VendorFamily {
         }
     }
 
+    /// Specific IS918/IS919 sub-probe selected from extended INQUIRY.
+    pub fn extended_inquiry_is918_variant(response: &[u8]) -> Option<Is918Variant> {
+        if response.get(0x28..0x2e) == Some(b"ASolid") {
+            let is_is919 = response.get(0x2e) == Some(&0x02)
+                || (response.get(0x26) == Some(&0x23) && response.get(0x27) == Some(&0x01));
+            return Some(if is_is919 {
+                Is918Variant::Is919
+            } else {
+                Is918Variant::Asolid
+            });
+        }
+        match response.get(0x28..0x2d) {
+            Some(b"BWSE2") => Some(Is918Variant::Ga),
+            Some(b"BWSE1") | Some(b"SPECF") => Some(Is918Variant::Bw),
+            _ => None,
+        }
+    }
+
     /// Returns true when the extended INQUIRY specifically selects ChipGenius's
     /// `IS918M_GA` (`0x4c7601`, code `0x14`) sub-probe (`BWSE2` at `0x28..0x2d`).
     pub fn extended_inquiry_is_is918m_ga(response: &[u8]) -> bool {
@@ -142,11 +160,9 @@ impl VendorFamily {
             return VendorFamily::Smi;
         }
 
-        // BW/IS918-style 5-byte device signatures at 0x28..0x2d.
-        if let Some(code5) = bytes(0x28, 5) {
-            if code5 == b"SPECF" || code5 == b"BWSE1" || code5 == b"BWSE2" {
-                return VendorFamily::Is918;
-            }
+        // Innostor/ASolid IS918/IS919 signatures at offset 0x28.
+        if Self::extended_inquiry_is918_variant(response).is_some() {
+            return VendorFamily::Is918;
         }
 
         if let Some(code8) = bytes(0x24, 8) {
@@ -235,7 +251,14 @@ impl VendorFamily {
             VendorFamily::ICreate
         } else if has("firstchip") || has("first chip") || has("一芯") {
             VendorFamily::FirstChip
-        } else if has("is918") || has_word("bw") || has("建荣") || has("建榮") || has("buildwin") {
+        } else if has("is918")
+            || has("is919")
+            || has("is818")
+            || has_word("bw")
+            || has("建荣")
+            || has("建榮")
+            || has("buildwin")
+        {
             VendorFamily::Is918
         } else if has("netac") || has("朗科") {
             VendorFamily::Netac
@@ -247,6 +270,19 @@ impl VendorFamily {
             VendorFamily::Unknown
         }
     }
+}
+
+/// Sub-probe hint for `VendorFamily::Is918`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Is918Variant {
+    /// Legacy Innostor `SPECF` / `BWSE1` signature.
+    Bw,
+    /// Innostor `BWSE2` (`IS918M_GA` / `IS918-GA`) signature.
+    Ga,
+    /// ASolid `ASolid` signature (`IS918-EN` / `IS918-ENX` / `IS818-EN`).
+    Asolid,
+    /// ASolid `ASolid` signature with `IS919` marker bytes.
+    Is919,
 }
 
 impl fmt::Display for VendorFamily {
@@ -346,6 +382,31 @@ mod tests {
         let mut bwse1 = extended_response();
         bwse1[0x28..0x2d].copy_from_slice(b"BWSE1");
         assert!(!VendorFamily::extended_inquiry_is_is918m_ga(&bwse1));
+        assert_eq!(
+            VendorFamily::extended_inquiry_is918_variant(&bwse1),
+            Some(Is918Variant::Bw)
+        );
+        assert_eq!(
+            VendorFamily::extended_inquiry_is918_variant(&bwse2),
+            Some(Is918Variant::Ga)
+        );
+
+        let mut asolid = extended_response();
+        asolid[0x28..0x2e].copy_from_slice(b"ASolid");
+        assert_eq!(
+            VendorFamily::detect_from_extended_inquiry(&asolid),
+            VendorFamily::Is918
+        );
+        assert_eq!(
+            VendorFamily::extended_inquiry_is918_variant(&asolid),
+            Some(Is918Variant::Asolid)
+        );
+
+        asolid[0x2e] = 0x02;
+        assert_eq!(
+            VendorFamily::extended_inquiry_is918_variant(&asolid),
+            Some(Is918Variant::Is919)
+        );
     }
 
     #[test]
@@ -373,6 +434,14 @@ mod tests {
         assert_eq!(
             VendorFamily::detect_from_database("ASolid", "AS3257ENLT"),
             VendorFamily::Asolid
+        );
+        assert_eq!(
+            VendorFamily::detect_from_database("ASolid", "IS918-EN"),
+            VendorFamily::Is918
+        );
+        assert_eq!(
+            VendorFamily::detect_from_database("ASolid", "IS919"),
+            VendorFamily::Is918
         );
         assert_eq!(
             VendorFamily::detect_from_database("FirstChip(一芯)", "FC1179"),

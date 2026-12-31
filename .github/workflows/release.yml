@@ -2,10 +2,7 @@ name: Build and Package
 
 on:
   push:
-    branches: [main]
-    tags: ["v*"]
-  pull_request:
-  workflow_dispatch:
+    tags: ["*"]
 
 jobs:
   linux-appimage:

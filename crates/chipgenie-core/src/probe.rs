@@ -10,10 +10,10 @@ use crate::bot::{
 };
 use crate::chipsbank::probe_chipsbank;
 use crate::database::Database;
-use crate::firstchip::probe_firstchip;
+use crate::firstchip::probe_firstchip_with_speed;
 use crate::icreate::probe_icreate;
 use crate::innostor::probe_innostor;
-use crate::is918::{probe_is918_bw, probe_is918m_ga};
+use crate::is918::{probe_is918_asolid, probe_is918_bw, probe_is918m_ga};
 use crate::ite::probe_ite;
 use crate::micov::probe_micov;
 use crate::netac::probe_netac;
@@ -24,7 +24,7 @@ use crate::skymedi::probe_skymedi;
 use crate::smi::probe_smi;
 use crate::sss::probe_sss;
 use crate::transport::UsbTransport;
-use crate::vendor::{VendorFamily, VendorProbeResult};
+use crate::vendor::{Is918Variant, VendorFamily, VendorProbeResult};
 
 /// USB connection speed labels used by the reference report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -379,7 +379,8 @@ pub async fn probe_device<T: UsbTransport>(
 
 async fn run_vendor_probe<T: UsbTransport>(
     family: VendorFamily,
-    is918_ga_hint: Option<bool>,
+    is918_variant: Option<Is918Variant>,
+    is_superspeed: bool,
     bot: &mut Bot,
     transport: &mut T,
     ep_out: u8,
@@ -554,30 +555,41 @@ async fn run_vendor_probe<T: UsbTransport>(
                 }
             })
             .map_err(|err| err.to_string()),
-        VendorFamily::FirstChip => probe_firstchip(bot, transport, ep_out, ep_in)
-            .await
-            .map(|probe| {
-                let part = probe.info.controller_part.clone();
-                VendorProbeResult {
-                    family: VendorFamily::FirstChip,
-                    controller_vendor: VendorFamily::FirstChip.controller_vendor().to_string(),
-                    controller_part: Some(part.clone()),
-                    controller_part_number: Some(part),
-                    chip_code: None,
-                    firmware: None,
-                    ce_count: probe.ce_count,
-                    channel_factor: probe.channel_factor,
-                    flash_ids: probe.flash_ids,
-                }
-            })
-            .map_err(|err| err.to_string()),
+        VendorFamily::FirstChip => {
+            probe_firstchip_with_speed(bot, transport, ep_out, ep_in, is_superspeed)
+                .await
+                .map(|probe| {
+                    let part = probe.info.controller_part.clone();
+                    VendorProbeResult {
+                        family: VendorFamily::FirstChip,
+                        controller_vendor: VendorFamily::FirstChip.controller_vendor().to_string(),
+                        controller_part: Some(part.clone()),
+                        controller_part_number: Some(part),
+                        chip_code: None,
+                        firmware: None,
+                        ce_count: probe.ce_count,
+                        channel_factor: probe.channel_factor,
+                        flash_ids: probe.flash_ids,
+                    }
+                })
+                .map_err(|err| err.to_string())
+        }
         VendorFamily::Is918 => {
-            let res = match is918_ga_hint {
-                Some(true) => probe_is918m_ga(bot, transport, ep_out, ep_in).await,
-                Some(false) => probe_is918_bw(bot, transport, ep_out, ep_in).await,
+            let res = match is918_variant {
+                Some(Is918Variant::Ga) => probe_is918m_ga(bot, transport, ep_out, ep_in).await,
+                Some(Is918Variant::Bw) => probe_is918_bw(bot, transport, ep_out, ep_in).await,
+                Some(Is918Variant::Asolid) => {
+                    probe_is918_asolid(bot, transport, ep_out, ep_in, false).await
+                }
+                Some(Is918Variant::Is919) => {
+                    probe_is918_asolid(bot, transport, ep_out, ep_in, true).await
+                }
                 None => match probe_is918_bw(bot, transport, ep_out, ep_in).await {
                     Ok(probe) => Ok(probe),
-                    Err(_) => probe_is918m_ga(bot, transport, ep_out, ep_in).await,
+                    Err(_) => match probe_is918m_ga(bot, transport, ep_out, ep_in).await {
+                        Ok(probe) => Ok(probe),
+                        Err(_) => probe_is918_asolid(bot, transport, ep_out, ep_in, false).await,
+                    },
                 },
             };
             res.map(|probe| {
@@ -588,7 +600,7 @@ async fn run_vendor_probe<T: UsbTransport>(
                 };
                 VendorProbeResult {
                     family: VendorFamily::Is918,
-                    controller_vendor: VendorFamily::Is918.controller_vendor().to_string(),
+                    controller_vendor: probe.controller_vendor.to_string(),
                     controller_part: Some(part),
                     controller_part_number: Some(part_number),
                     chip_code: None,
@@ -749,9 +761,23 @@ pub async fn probe_device_with_options<T: UsbTransport>(
             Err(err) => scsi_errors.push(format!("READ CAPACITY: {err}")),
         }
         if selection != VendorProbeSelection::None && details.interface_class == 0x08 {
+            let is_superspeed = matches!(
+                details.speed,
+                Some(UsbSpeed::SuperSpeed | UsbSpeed::SuperSpeedPlus)
+            );
             match selection {
                 VendorProbeSelection::Family(family) => {
-                    match run_vendor_probe(family, None, &mut bot, transport, ep_out, ep_in).await {
+                    match run_vendor_probe(
+                        family,
+                        None,
+                        is_superspeed,
+                        &mut bot,
+                        transport,
+                        ep_out,
+                        ep_in,
+                    )
+                    .await
+                    {
                         Ok(result) => vendor_result = Some(result),
                         Err(err) => vendor_probe_error = Some(err),
                     }
@@ -766,15 +792,16 @@ pub async fn probe_device_with_options<T: UsbTransport>(
                     {
                         let ext_family = VendorFamily::detect_from_extended_inquiry(&response);
                         if ext_family != VendorFamily::Unknown {
-                            let is918_ga_hint = if ext_family == VendorFamily::Is918 {
-                                Some(VendorFamily::extended_inquiry_is_is918m_ga(&response))
+                            let is918_variant = if ext_family == VendorFamily::Is918 {
+                                VendorFamily::extended_inquiry_is918_variant(&response)
                             } else {
                                 None
                             };
                             tried.push(ext_family);
                             match run_vendor_probe(
                                 ext_family,
-                                is918_ga_hint,
+                                is918_variant,
+                                is_superspeed,
                                 &mut bot,
                                 transport,
                                 ep_out,
@@ -794,8 +821,16 @@ pub async fn probe_device_with_options<T: UsbTransport>(
                         && !tried.contains(&db_family)
                     {
                         tried.push(db_family);
-                        match run_vendor_probe(db_family, None, &mut bot, transport, ep_out, ep_in)
-                            .await
+                        match run_vendor_probe(
+                            db_family,
+                            None,
+                            is_superspeed,
+                            &mut bot,
+                            transport,
+                            ep_out,
+                            ep_in,
+                        )
+                        .await
                         {
                             Ok(result) => vendor_result = Some(result),
                             Err(err) => {
@@ -818,6 +853,7 @@ pub async fn probe_device_with_options<T: UsbTransport>(
                             match run_vendor_probe(
                                 candidate,
                                 None,
+                                is_superspeed,
                                 &mut bot,
                                 transport,
                                 ep_out,

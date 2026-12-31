@@ -20,3 +20,31 @@ chip_model = ""
 brand_vendor = ""
 description = "FirstChip USB Device"
 tool_version = ""
+
+# ASolid / Innostor IS918-family default VID/PIDs.
+[[usb]]
+vid = "24A9"
+pid = "205A"
+chip_vendor = "ASolid"
+chip_model = "IS918"
+brand_vendor = ""
+description = "ASolid / Innostor IS918 USB Flash Drive"
+tool_version = ""
+
+[[usb]]
+vid = "24A9"
+pid = "1000"
+chip_vendor = "ASolid"
+chip_model = "IS918"
+brand_vendor = ""
+description = "ASolid / Innostor IS918 USB Flash Drive"
+tool_version = ""
+
+[[usb]]
+vid = "3535"
+pid = "205A"
+chip_vendor = "ASolid"
+chip_model = "IS918"
+brand_vendor = ""
+description = "ASolid / Innostor IS918 USB Flash Drive"
+tool_version = ""

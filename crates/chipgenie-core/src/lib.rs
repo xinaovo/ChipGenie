@@ -44,9 +44,9 @@ pub use chipsbank::{
 pub use database::{parse_toml_database, Database, DbError, FlashEntry, FlashPart, UsbEntry};
 pub use firstchip::{
     needs_subversion_query, parse_firstchip_flash_response, parse_firstchip_info_response,
-    parse_firstchip_u3_info_response, probe_firstchip, refine_firstchip_model, FirstChipError,
-    FirstChipInfo, FirstChipProbe, FIRSTCHIP_CMD_FLASH, FIRSTCHIP_CMD_INFO,
-    FIRSTCHIP_CMD_SUBVERSION, FIRSTCHIP_CMD_U3_INFO,
+    parse_firstchip_u3_info_response, probe_firstchip, probe_firstchip_with_speed,
+    refine_firstchip_model, FirstChipError, FirstChipInfo, FirstChipProbe, FIRSTCHIP_CMD_FLASH,
+    FIRSTCHIP_CMD_INFO, FIRSTCHIP_CMD_SUBVERSION, FIRSTCHIP_CMD_U3_INFO,
 };
 pub use icreate::{
     parse_icreate_flash, parse_icreate_inquiry, probe_icreate, ICreateError, ICreateProbe,
@@ -58,8 +58,10 @@ pub use innostor::{
     InnostorInfo, InnostorModel, InnostorProbe,
 };
 pub use is918::{
-    parse_is918_bw_response, parse_is918m_ga_flash, parse_is918m_ga_info, probe_is918_bw,
-    probe_is918m_ga, Is918Error, Is918Probe, IS918M_GA_CMD_FLASH, IS918M_GA_CMD_INFO, IS918_BW_CMD,
+    is918_info_page_cdb, is_is919_extended_inquiry, parse_is918_asolid_page0,
+    parse_is918_bw_response, parse_is918m_ga_flash, parse_is918m_ga_info, probe_is918_asolid,
+    probe_is918_bw, probe_is918m_ga, Is918Error, Is918Probe, IS918M_GA_CMD_FLASH,
+    IS918M_GA_CMD_INFO, IS918_BW_CMD,
 };
 pub use ite::{
     parse_ite_inquiry_response, parse_ite_it_flash_response, parse_ite_ut_flash_response,
