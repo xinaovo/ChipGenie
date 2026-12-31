@@ -280,20 +280,26 @@ pub async fn probe_firstchip<T: UsbTransport>(
     {
         Ok(resp) => match parse_firstchip_info_response(&resp) {
             Ok(parsed) => parsed,
-            Err(_) => {
-                let u3_resp = bot
-                    .command(
-                        transport,
-                        ep_out,
-                        ep_in,
-                        &FIRSTCHIP_CMD_U3_INFO,
-                        None,
-                        FIRSTCHIP_RESPONSE_LEN,
-                    )
-                    .await?;
-                is_u3 = true;
-                parse_firstchip_u3_info_response(&u3_resp)?
-            }
+            Err(_) => match parse_firstchip_u3_info_response(&resp) {
+                Ok(parsed) => {
+                    is_u3 = true;
+                    parsed
+                }
+                Err(_) => {
+                    let u3_resp = bot
+                        .command(
+                            transport,
+                            ep_out,
+                            ep_in,
+                            &FIRSTCHIP_CMD_U3_INFO,
+                            None,
+                            FIRSTCHIP_RESPONSE_LEN,
+                        )
+                        .await?;
+                    is_u3 = true;
+                    parse_firstchip_u3_info_response(&u3_resp)?
+                }
+            },
         },
         Err(first_err) => {
             let u3_resp = bot
@@ -509,5 +515,84 @@ mod tests {
         assert_eq!(ids, vec![vec![0x98, 0xDE, 0x94, 0x93]]);
         assert_eq!(ce, 2);
         assert_eq!(ch, 1);
+    }
+
+    #[test]
+    fn probes_fc3379_when_u2_info_returns_u3_tag_and_reads_flash_id() {
+        struct RecordingTransport {
+            responses: std::collections::VecDeque<Vec<u8>>,
+            cdbs: Vec<Vec<u8>>,
+        }
+
+        impl UsbTransport for RecordingTransport {
+            async fn control_in(
+                &mut self,
+                _request: crate::transport::ControlInRequest,
+            ) -> Result<Vec<u8>, crate::transport::TransportError> {
+                Err(crate::transport::TransportError::Unsupported("control".into()))
+            }
+
+            async fn bulk_out(
+                &mut self,
+                _endpoint: u8,
+                data: &[u8],
+            ) -> Result<(), crate::transport::TransportError> {
+                if data.len() == 31 && data[14] as usize <= 16 {
+                    let len = data[14] as usize;
+                    self.cdbs.push(data[15..15 + len].to_vec());
+                }
+                Ok(())
+            }
+
+            async fn bulk_in(
+                &mut self,
+                _endpoint: u8,
+                _len: usize,
+            ) -> Result<Vec<u8>, crate::transport::TransportError> {
+                self.responses
+                    .pop_front()
+                    .ok_or_else(|| crate::transport::TransportError::Io("empty".into()))
+            }
+        }
+
+        fn csw(tag: u32) -> Vec<u8> {
+            let mut out = Vec::with_capacity(13);
+            out.extend_from_slice(&crate::bot::CSW_SIGNATURE.to_le_bytes());
+            out.extend_from_slice(&tag.to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes());
+            out.push(0);
+            out
+        }
+
+        fn block_on<F: std::future::Future>(future: F) -> F::Output {
+            let mut future = std::pin::pin!(future);
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            match future.as_mut().poll(&mut cx) {
+                std::task::Poll::Ready(value) => value,
+                std::task::Poll::Pending => panic!("unexpected pending"),
+            }
+        }
+
+        let mut info = vec![0u8; FIRSTCHIP_RESPONSE_LEN];
+        info[..7].copy_from_slice(b"FC3281B");
+        let mut flash = vec![0u8; FIRSTCHIP_RESPONSE_LEN];
+        flash[0x08..0x10].copy_from_slice(&[0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00]);
+        flash[0x10..0x18].copy_from_slice(&[0x98, 0x3A, 0xA4, 0x93, 0x51, 0x08, 0x04, 0x04]);
+
+        let mut transport = RecordingTransport {
+            responses: std::collections::VecDeque::from([info, csw(1), flash, csw(2)]),
+            cdbs: Vec::new(),
+        };
+        let mut bot = Bot::new();
+        let probe = block_on(probe_firstchip(&mut bot, &mut transport, 0x01, 0x81)).unwrap();
+        assert_eq!(probe.info.raw_tag, "FC3281B");
+        assert_eq!(probe.info.controller_part, "FC3379/ZC3281AB");
+        assert_eq!(probe.flash_ids, vec![vec![0x98, 0x3A, 0xA4, 0x93]]);
+        assert_eq!(probe.ce_count, 1);
+        assert_eq!(probe.channel_factor, 1);
+        assert_eq!(
+            transport.cdbs,
+            vec![FIRSTCHIP_CMD_INFO.to_vec(), FIRSTCHIP_CMD_FLASH.to_vec()]
+        );
     }
 }

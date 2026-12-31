@@ -398,6 +398,7 @@ impl NusbTransport {
 fn map_transfer_error(err: NusbTransferError) -> TransportError {
     match err {
         NusbTransferError::Disconnected => TransportError::Disconnected,
+        NusbTransferError::Stall => TransportError::Stall,
         NusbTransferError::Cancelled => {
             TransportError::Io("transfer cancelled or timed out".to_string())
         }
@@ -461,6 +462,24 @@ impl UsbTransport for NusbTransport {
         let completion = self.in_endpoint.transfer_blocking(buffer, TRANSFER_TIMEOUT);
         completion.status.map_err(map_transfer_error)?;
         Ok(completion.buffer.into_vec())
+    }
+
+    async fn clear_halt(&mut self, endpoint: u8) -> Result<(), TransportError> {
+        if endpoint == self.in_endpoint.endpoint_address() {
+            self.in_endpoint
+                .clear_halt()
+                .wait()
+                .map_err(|err| TransportError::Io(format!("clear_halt IN failed: {err}")))
+        } else if endpoint == self.out_endpoint.endpoint_address() {
+            self.out_endpoint
+                .clear_halt()
+                .wait()
+                .map_err(|err| TransportError::Io(format!("clear_halt OUT failed: {err}")))
+        } else {
+            Err(TransportError::Protocol(format!(
+                "clear_halt requested on unexpected endpoint 0x{endpoint:02X}"
+            )))
+        }
     }
 }
 

@@ -50,6 +50,8 @@ pub struct ControlInRequest {
 pub enum TransportError {
     /// The device disappeared.
     Disconnected,
+    /// The endpoint reported a STALL (halt) condition.
+    Stall,
     /// An OS/transport I/O error occurred.
     Io(String),
     /// The operation is not supported by the backend.
@@ -62,6 +64,7 @@ impl fmt::Display for TransportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             TransportError::Disconnected => write!(f, "device disconnected"),
+            TransportError::Stall => write!(f, "endpoint stalled"),
             TransportError::Io(msg) => write!(f, "transport I/O error: {msg}"),
             TransportError::Unsupported(msg) => write!(f, "unsupported transport operation: {msg}"),
             TransportError::Protocol(msg) => write!(f, "transport protocol error: {msg}"),
@@ -87,4 +90,8 @@ pub trait UsbTransport {
     /// endpoint packet size but must return only the bytes actually
     /// transferred.
     async fn bulk_in(&mut self, endpoint: u8, len: usize) -> Result<Vec<u8>, TransportError>;
+    /// Clear a halted (STALL) condition on the given bulk endpoint.
+    async fn clear_halt(&mut self, _endpoint: u8) -> Result<(), TransportError> {
+        Ok(())
+    }
 }

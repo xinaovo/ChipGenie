@@ -206,18 +206,42 @@ impl Bot {
         transport.bulk_out(ep_out, &cbw).await?;
 
         let mut data = Vec::new();
+        let mut data_stalled = false;
         if data_in_len > 0 {
-            data = transport.bulk_in(ep_in, data_in_len).await?;
-            if data.len() > data_in_len {
-                data.truncate(data_in_len);
+            match transport.bulk_in(ep_in, data_in_len).await {
+                Ok(mut bytes) => {
+                    if bytes.len() > data_in_len {
+                        bytes.truncate(data_in_len);
+                    }
+                    data = bytes;
+                }
+                Err(TransportError::Stall) => {
+                    let _ = transport.clear_halt(ep_in).await;
+                    data_stalled = true;
+                }
+                Err(err) => return Err(BotError::Transport(err)),
             }
         } else if let Some(out) = data_out {
             if !out.is_empty() {
-                transport.bulk_out(ep_out, out).await?;
+                match transport.bulk_out(ep_out, out).await {
+                    Ok(()) => {}
+                    Err(TransportError::Stall) => {
+                        let _ = transport.clear_halt(ep_out).await;
+                        data_stalled = true;
+                    }
+                    Err(err) => return Err(BotError::Transport(err)),
+                }
             }
         }
 
-        let csw_bytes = transport.bulk_in(ep_in, CSW_LEN).await?;
+        let csw_bytes = match transport.bulk_in(ep_in, CSW_LEN).await {
+            Ok(bytes) => bytes,
+            Err(TransportError::Stall) => {
+                let _ = transport.clear_halt(ep_in).await;
+                transport.bulk_in(ep_in, CSW_LEN).await?
+            }
+            Err(err) => return Err(BotError::Transport(err)),
+        };
         let csw = parse_csw(&csw_bytes)?;
         if csw.tag != tag {
             return Err(BotError::TagMismatch {
@@ -230,6 +254,9 @@ impl Bot {
                 status: csw.status,
                 residue: csw.residue,
             });
+        }
+        if data_stalled {
+            return Err(BotError::Transport(TransportError::Stall));
         }
         Ok(data)
     }
@@ -568,5 +595,76 @@ mod tests {
                 actual: 999
             }
         );
+    }
+
+    #[test]
+    fn bot_command_clears_halt_and_drains_csw_on_bulk_in_stall() {
+        struct StallTransport {
+            events: std::collections::VecDeque<Result<Vec<u8>, TransportError>>,
+            cleared: Vec<u8>,
+        }
+
+        impl UsbTransport for StallTransport {
+            async fn control_in(
+                &mut self,
+                _request: ControlInRequest,
+            ) -> Result<Vec<u8>, TransportError> {
+                Err(TransportError::Unsupported("control".into()))
+            }
+
+            async fn bulk_out(&mut self, _endpoint: u8, _data: &[u8]) -> Result<(), TransportError> {
+                Ok(())
+            }
+
+            async fn bulk_in(&mut self, _endpoint: u8, _len: usize) -> Result<Vec<u8>, TransportError> {
+                self.events
+                    .pop_front()
+                    .unwrap_or_else(|| Err(TransportError::Io("empty".into())))
+            }
+
+            async fn clear_halt(&mut self, endpoint: u8) -> Result<(), TransportError> {
+                self.cleared.push(endpoint);
+                Ok(())
+            }
+        }
+
+        let mut transport = StallTransport {
+            events: std::collections::VecDeque::from([
+                Err(TransportError::Stall),
+                Ok(csw(1, 8, 1)),
+                Ok(vec![0xAA; 8]),
+                Ok(csw(2, 0, 0)),
+            ]),
+            cleared: Vec::new(),
+        };
+        let mut bot = Bot::new();
+        let err = block_on(bot.command(
+            &mut transport,
+            0x01,
+            0x81,
+            &read_capacity_10_cdb(),
+            None,
+            CAPACITY_LEN,
+        ))
+        .unwrap_err();
+        assert_eq!(
+            err,
+            BotError::CommandStatus {
+                status: 1,
+                residue: 8
+            }
+        );
+        assert_eq!(transport.cleared, vec![0x81]);
+
+        let ok = block_on(bot.command(
+            &mut transport,
+            0x01,
+            0x81,
+            &read_capacity_10_cdb(),
+            None,
+            CAPACITY_LEN,
+        ))
+        .unwrap();
+        assert_eq!(ok, vec![0xAA; 8]);
     }
 }
