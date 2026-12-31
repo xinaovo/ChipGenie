@@ -137,78 +137,90 @@ embedded_database! {
     from pathlib import Path;
 
     db_path = (Path(os.getenv("CARGO_MANIFEST_DIR")) / "../../data/chips.toml").resolve();
-    handle = open(db_path, "rb");
-    data = tomllib.load(handle);
-    handle.close();
+    extra_db_path = (Path(os.getenv("CARGO_MANIFEST_DIR")) / "../../data/chipgenie.toml").resolve();
 
-    format_version = data.get("format_version");
-    if format_version != 1:{
-        raise ValueError("unsupported database format_version " + repr(format_version) + " (expected 1)");
-    }
-    date = data.get("date");
-    if not isinstance(date, str) or re.fullmatch("[0-9]{4}-[0-9]{2}-[0-9]{2}", date) is None:{
-        raise ValueError("invalid database date " + repr(date) + " (expected YYYY-MM-DD)");
-    }
-
-    usb_rows = [];
-    for entry in data.get("usb", []):{
-        vid = entry["vid"];
-        pid = entry["pid"];
-        if not isinstance(vid, str) or not isinstance(pid, str) or vid.strip() == "" or pid.strip() == "":{
-            raise ValueError("USB entry is missing vid or pid");
+    def load_one(path):{
+        handle = open(path, "rb");
+        loaded = tomllib.load(handle);
+        handle.close();
+        fv = loaded.get("format_version");
+        if fv != 1:{
+            raise ValueError("unsupported database format_version " + repr(fv) + " (expected 1)");
         }
-        usb_rows.append({
-            "vid": vid,
-            "pid": pid,
-            "chip_vendor": entry.get("chip_vendor", ""),
-            "chip_model": entry.get("chip_model", ""),
-            "brand_vendor": entry.get("brand_vendor", ""),
-            "description": entry.get("description", ""),
-            "tool_version": entry.get("tool_version", ""),
-        });
-    }
-
-    allowed_kinds = {"SLC", "MLC", "TLC", "QLC"};
-    flash_rows = [];
-    for entry in data.get("flash", []):{
-        raw_flash_id = entry["flash_id"];
-        prefix = raw_flash_id.strip().upper();
-        if len(prefix) != 8 or re.fullmatch("[0-9A-F]{8}", prefix) is None:{
-            raise ValueError("invalid flash_id " + repr(raw_flash_id) + " (expected 8 hex digits)");
+        dt = loaded.get("date");
+        if not isinstance(dt, str) or re.fullmatch("[0-9]{4}-[0-9]{2}-[0-9]{2}", dt) is None:{
+            raise ValueError("invalid database date " + repr(dt) + " (expected YYYY-MM-DD)");
         }
-        kind = entry["kind"];
-        if kind not in allowed_kinds:{
-            raise ValueError("invalid flash kind " + repr(kind));
-        }
-        page_size = entry["page_size"];
-        if not isinstance(page_size, str) or page_size.strip() == "":{
-            raise ValueError("flash " + prefix + " has empty page_size");
-        }
-        raw_parts = entry["parts"];
-        if len(raw_parts) == 0:{
-            raise ValueError("flash " + prefix + " has no parts");
-        }
-        parts = [];
-        for raw_part in raw_parts:{
-            ce = raw_part["ce"];
-            part_number = raw_part["part"];
-            if not isinstance(ce, int) or isinstance(ce, bool) or ce < 0 or ce > 4294967295:{
-                raise ValueError("flash " + prefix + " has invalid CE count");
+        u_rows = [];
+        for entry in loaded.get("usb", []):{
+            vid = entry["vid"];
+            pid = entry["pid"];
+            if not isinstance(vid, str) or not isinstance(pid, str) or vid.strip() == "" or pid.strip() == "":{
+                raise ValueError("USB entry is missing vid or pid");
             }
-            if not isinstance(part_number, str) or part_number.strip() == "":{
-                raise ValueError("flash " + prefix + " has an empty part number");
-            }
-            parts.append({"ce": ce, "part": part_number});
+            u_rows.append({
+                "vid": vid,
+                "pid": pid,
+                "chip_vendor": entry.get("chip_vendor", ""),
+                "chip_model": entry.get("chip_model", ""),
+                "brand_vendor": entry.get("brand_vendor", ""),
+                "description": entry.get("description", ""),
+                "tool_version": entry.get("tool_version", ""),
+            });
         }
-        part_text = "#".join("[" + str(part["ce"]) + "CE]" + part["part"] for part in parts);
-        raw_line = prefix + kind + "-" + page_size + " " + part_text;
-        flash_rows.append({
-            "prefix": prefix,
-            "kind": kind,
-            "page_size": page_size,
-            "parts": parts,
-            "raw_line": raw_line,
-        });
+        allowed_kinds = {"SLC", "MLC", "TLC", "QLC"};
+        f_rows = [];
+        for entry in loaded.get("flash", []):{
+            raw_flash_id = entry["flash_id"];
+            prefix = raw_flash_id.strip().upper();
+            if len(prefix) != 8 or re.fullmatch("[0-9A-F]{8}", prefix) is None:{
+                raise ValueError("invalid flash_id " + repr(raw_flash_id) + " (expected 8 hex digits)");
+            }
+            kind = entry["kind"];
+            if kind not in allowed_kinds:{
+                raise ValueError("invalid flash kind " + repr(kind));
+            }
+            page_size = entry["page_size"];
+            if not isinstance(page_size, str) or page_size.strip() == "":{
+                raise ValueError("flash " + prefix + " has empty page_size");
+            }
+            raw_parts = entry["parts"];
+            if len(raw_parts) == 0:{
+                raise ValueError("flash " + prefix + " has no parts");
+            }
+            parts = [];
+            for raw_part in raw_parts:{
+                ce = raw_part["ce"];
+                part_number = raw_part["part"];
+                if not isinstance(ce, int) or isinstance(ce, bool) or ce < 0 or ce > 4294967295:{
+                    raise ValueError("flash " + prefix + " has invalid CE count");
+                }
+                if not isinstance(part_number, str) or part_number.strip() == "":{
+                    raise ValueError("flash " + prefix + " has an empty part number");
+                }
+                parts.append({"ce": ce, "part": part_number});
+            }
+            part_text = "#".join("[" + str(part["ce"]) + "CE]" + part["part"] for part in parts);
+            raw_line = prefix + kind + "-" + page_size + " " + part_text;
+            f_rows.append({
+                "prefix": prefix,
+                "kind": kind,
+                "page_size": page_size,
+                "parts": parts,
+                "raw_line": raw_line,
+            });
+        }
+        return (dt, u_rows, f_rows);
+    }
+
+    date, usb_rows, flash_rows = load_one(db_path);
+    if extra_db_path.is_file():{
+        extra_date, extra_usb, extra_flash = load_one(extra_db_path);
+        if extra_date > date:{
+            date = extra_date;
+        }
+        usb_rows = extra_usb + usb_rows;
+        flash_rows = extra_flash + flash_rows;
     }
 
     return {{
@@ -257,6 +269,48 @@ impl Database {
     pub fn from_file(path: &Path) -> Result<Self, DbError> {
         let text = std::fs::read_to_string(path).map_err(|e| DbError::Io(e.to_string()))?;
         parse_toml_database(&text)
+    }
+
+    /// Load and merge multiple UTF-8 TOML databases in order. Later files
+    /// overlay earlier files, taking precedence on matching USB VID/PID and
+    /// flash ID prefixes.
+    pub fn from_files<P: AsRef<Path>>(paths: &[P]) -> Result<Self, DbError> {
+        let mut iter = paths.iter();
+        let first = iter
+            .next()
+            .ok_or_else(|| DbError::Io("no database paths provided".to_string()))?;
+        let mut merged = Self::from_file(first.as_ref())?;
+        for path in iter {
+            let overlay = Self::from_file(path.as_ref())?;
+            merged = merged.merge(&overlay);
+        }
+        Ok(merged)
+    }
+
+    /// Merge `overlay` on top of `self`, placing overlay entries ahead of
+    /// base entries so overlay rows take precedence during lookup.
+    pub fn merge(&self, overlay: &Database) -> Self {
+        let header_date = if overlay.header_date.as_ref() > self.header_date.as_ref() {
+            overlay.header_date.clone()
+        } else {
+            self.header_date.clone()
+        };
+
+        let mut usb_entries =
+            Vec::with_capacity(overlay.usb_entries.len() + self.usb_entries.len());
+        usb_entries.extend(overlay.usb_entries.iter().cloned());
+        usb_entries.extend(self.usb_entries.iter().cloned());
+
+        let mut flash_entries =
+            Vec::with_capacity(overlay.flash_entries.len() + self.flash_entries.len());
+        flash_entries.extend(overlay.flash_entries.iter().cloned());
+        flash_entries.extend(self.flash_entries.iter().cloned());
+
+        Database {
+            header_date,
+            usb_entries: Cow::Owned(usb_entries),
+            flash_entries: Cow::Owned(flash_entries),
+        }
     }
 
     /// Parse a TOML database from a string.
@@ -573,8 +627,14 @@ chip_vendor = "Second"
     #[cfg(feature = "embedded-db")]
     #[test]
     fn embedded_database_matches_runtime_parser() {
-        let data_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/chips.toml");
-        let parsed = Database::from_file(&data_path).expect("shipped TOML database must parse");
+        let base_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/chips.toml");
+        let extra_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/chipgenie.toml");
+        let parsed = if extra_path.is_file() {
+            Database::from_files(&[base_path, extra_path])
+                .expect("shipped TOML databases must parse")
+        } else {
+            Database::from_file(&base_path).expect("shipped TOML database must parse")
+        };
         assert_eq!(Database::embedded(), parsed);
     }
 
@@ -585,9 +645,12 @@ chip_vendor = "Second"
         assert!(matches!(db.usb_entries, Cow::Borrowed(_)));
         assert!(matches!(db.flash_entries, Cow::Borrowed(_)));
         assert!(matches!(db.header_date, Cow::Borrowed(_)));
-        assert_eq!(db.header_date, "2019-12-29");
-        assert_eq!(db.usb_entries.len(), 596);
-        assert_eq!(db.flash_entries.len(), 1136);
+        assert!(db.usb_entries.len() >= 596);
+        assert!(db.flash_entries.len() >= 1136);
+        assert_eq!(
+            db.match_usb("346D", "5678").unwrap().chip_vendor,
+            "FirstChip"
+        );
         assert_eq!(
             db.lookup_flash("98DE94937650")
                 .unwrap()
@@ -602,5 +665,32 @@ chip_vendor = "Second"
             .unwrap()
             .chip_vendor
             .contains("安国"));
+    }
+
+    #[test]
+    fn merge_overlays_later_database_entries() {
+        let base = parse_toml_database(TOML_SAMPLE).unwrap();
+        let overlay = parse_toml_database(
+            r#"
+format_version = 1
+date = "2026-12-30"
+[[usb]]
+vid = "058F"
+pid = "6387"
+chip_vendor = "AlcorOverride"
+chip_model = "NEW"
+[[usb]]
+vid = "346D"
+pid = "5678"
+chip_vendor = "FirstChip"
+chip_model = "FC3379/ZC3281"
+"#,
+        )
+        .unwrap();
+        let merged = base.merge(&overlay);
+        assert_eq!(merged.header_date, "2026-12-30");
+        assert_eq!(merged.match_usb("058F", "6387").unwrap().chip_vendor, "AlcorOverride");
+        assert_eq!(merged.match_usb("346D", "5678").unwrap().chip_model, "FC3379/ZC3281");
+        assert_eq!(merged.lookup_flash("98DE94937650").unwrap().kind, "MLC");
     }
 }

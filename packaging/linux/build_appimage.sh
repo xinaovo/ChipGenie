@@ -23,6 +23,9 @@ chmod 755 "${APPDIR}/usr/bin/chipgenie-desktop"
 if [[ -f "${ROOT_DIR}/data/chips.toml" ]]; then
     cp "${ROOT_DIR}/data/chips.toml" "${APPDIR}/usr/bin/chips.toml"
 fi
+if [[ -f "${ROOT_DIR}/data/chipgenie.toml" ]]; then
+    cp "${ROOT_DIR}/data/chipgenie.toml" "${APPDIR}/usr/bin/chipgenie.toml"
+fi
 
 cp "${ROOT_DIR}/packaging/linux/chipgenie.desktop" "${APPDIR}/chipgenie.desktop"
 cp "${ROOT_DIR}/packaging/linux/chipgenie.desktop" "${APPDIR}/usr/share/applications/chipgenie.desktop"

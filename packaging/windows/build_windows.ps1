@@ -23,5 +23,9 @@ $DbPath = Join-Path $RootDir "data\chips.toml"
 if (Test-Path $DbPath) {
     Copy-Item -Force $DbPath (Join-Path $DistDir "chips.toml")
 }
+$ExtraDbPath = Join-Path $RootDir "data\chipgenie.toml"
+if (Test-Path $ExtraDbPath) {
+    Copy-Item -Force $ExtraDbPath (Join-Path $DistDir "chipgenie.toml")
+}
 
 Write-Host "Packaged Windows build at: $DistDir"

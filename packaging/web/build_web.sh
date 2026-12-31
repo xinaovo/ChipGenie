@@ -16,6 +16,9 @@ cp "${ROOT_DIR}/packaging/web/index.html" "${DIST_DIR}/index.html"
 if [[ -f "${ROOT_DIR}/data/chips.toml" ]]; then
     cp "${ROOT_DIR}/data/chips.toml" "${DIST_DIR}/chips.toml"
 fi
+if [[ -f "${ROOT_DIR}/data/chipgenie.toml" ]]; then
+    cp "${ROOT_DIR}/data/chipgenie.toml" "${DIST_DIR}/chipgenie.toml"
+fi
 
 if ! command -v wasm-bindgen >/dev/null 2>&1; then
     echo "WASM binary built at: ${ROOT_DIR}/target/wasm32-unknown-unknown/release/chipgenie_web.wasm"

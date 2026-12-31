@@ -11,15 +11,15 @@ mod tree;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use chipgenie_core::{Database, VendorProbeSelection};
 use chipgenie_nusb::{
-    inspect_device_descriptors, is_mass_storage, list_devices, parse_usbfs_bus_addr,
-    probe_device_info,
+    discover_database_files, inspect_device_descriptors, is_mass_storage, list_devices,
+    parse_usbfs_bus_addr, probe_device_info,
 };
 use chipgenie_ui::{ChipGenieView, ProbeStatus};
 use clap::Parser;
@@ -36,9 +36,10 @@ const AUTO_REFRESH_INTERVAL: Duration = Duration::from_millis(1500);
 #[derive(Debug, Parser)]
 #[command(name = "chipgenie-desktop", version, about = "ChipGenie desktop GUI")]
 struct Args {
-    /// Path to chips.toml database.
+    /// Path to a chips.toml / chipgenie.toml database (repeatable; later files
+    /// take precedence).
     #[arg(long, value_name = "PATH")]
-    db: Option<PathBuf>,
+    db: Vec<PathBuf>,
 
     /// Hidden Linux usbfs node used for testing a specific device node.
     #[cfg(unix)]
@@ -78,62 +79,67 @@ fn device_signature(infos: &[DeviceInfo]) -> DeviceSignature {
     sig
 }
 
-fn load_database(explicit: Option<&Path>) -> (Option<Arc<Database>>, Option<String>) {
-    if let Some(path) = explicit {
-        return match Database::from_file(path) {
+fn load_database(explicit: &[PathBuf]) -> (Option<Arc<Database>>, Option<String>) {
+    if !explicit.is_empty() {
+        return match Database::from_files(explicit) {
             Ok(db) => (Some(Arc::new(db)), None),
-            Err(err) => (
-                None,
-                Some(format!(
-                    "Failed to load database {}: {err}",
-                    path.display()
-                )),
-            ),
+            Err(err) => (None, Some(format!("Failed to load database: {err}"))),
         };
     }
 
-    let mut candidates = vec![
-        PathBuf::from("chips.toml"),
-        PathBuf::from("data/chips.toml"),
-    ];
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("chips.toml"));
-            candidates.push(dir.join("data/chips.toml"));
-            candidates.push(dir.join("../../data/chips.toml"));
-        }
-    }
-
-    let mut last_error: Option<String> = None;
-    for candidate in candidates {
-        if !candidate.is_file() {
-            continue;
-        }
-        match Database::from_file(&candidate) {
-            Ok(db) => return (Some(Arc::new(db)), None),
-            Err(err) => {
-                last_error = Some(format!(
-                    "Failed to load database {}: {err}",
-                    candidate.display()
-                ));
+    let discovered = discover_database_files();
+    if !discovered.is_empty() {
+        let mut merged: Option<Database> = None;
+        let mut last_error: Option<String> = None;
+        for path in discovered {
+            match Database::from_file(&path) {
+                Ok(db) => {
+                    merged = Some(match merged {
+                        Some(base) => base.merge(&db),
+                        None => db,
+                    });
+                }
+                Err(err) => {
+                    last_error = Some(format!(
+                        "Failed to load database {}: {err}",
+                        path.display()
+                    ));
+                }
             }
+        }
+        if let Some(db) = merged {
+            return (Some(Arc::new(db)), last_error);
+        }
+        #[cfg(feature = "embedded-db")]
+        {
+            let db = Arc::new(Database::embedded());
+            let notice = last_error.map(|err| format!("{err}; using embedded database"));
+            return (Some(db), notice);
+        }
+        #[cfg(not(feature = "embedded-db"))]
+        {
+            let notice = match last_error {
+                Some(err) => format!("{err}; no embedded database in this build"),
+                None => "No database loaded; place chips.toml / chipgenie.toml next to the app or pass --db <path>."
+                    .to_string(),
+            };
+            return (None, Some(notice));
         }
     }
 
     #[cfg(feature = "embedded-db")]
     {
-        let db = Arc::new(Database::embedded());
-        let notice = last_error.map(|err| format!("{err}; using embedded database"));
-        (Some(db), notice)
+        (Some(Arc::new(Database::embedded())), None)
     }
     #[cfg(not(feature = "embedded-db"))]
     {
-        let notice = match last_error {
-            Some(err) => format!("{err}; no embedded database in this build"),
-            None => "No database loaded; place chips.toml next to the app or pass --db <path>."
-                .to_string(),
-        };
-        (None, Some(notice))
+        (
+            None,
+            Some(
+                "No database loaded; place chips.toml / chipgenie.toml next to the app or pass --db <path>."
+                    .to_string(),
+            ),
+        )
     }
 }
 
@@ -266,7 +272,7 @@ fn main() {
     let initial_lang = initial_prefs.effective_language();
     let initial_win_size = size(px(initial_prefs.window_width), px(initial_prefs.window_height));
 
-    let (db, db_notice) = load_database(args.db.as_deref());
+    let (db, db_notice) = load_database(&args.db);
     let state = Rc::new(RefCell::new(DesktopState {
         db,
         db_notice,

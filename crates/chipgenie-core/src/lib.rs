@@ -43,8 +43,10 @@ pub use chipsbank::{
 };
 pub use database::{parse_toml_database, Database, DbError, FlashEntry, FlashPart, UsbEntry};
 pub use firstchip::{
-    parse_firstchip_flash_response, parse_firstchip_info_response, probe_firstchip, FirstChipError,
+    needs_subversion_query, parse_firstchip_flash_response, parse_firstchip_info_response,
+    parse_firstchip_u3_info_response, probe_firstchip, refine_firstchip_model, FirstChipError,
     FirstChipInfo, FirstChipProbe, FIRSTCHIP_CMD_FLASH, FIRSTCHIP_CMD_INFO,
+    FIRSTCHIP_CMD_SUBVERSION, FIRSTCHIP_CMD_U3_INFO,
 };
 pub use icreate::{
     parse_icreate_flash, parse_icreate_inquiry, probe_icreate, ICreateError, ICreateProbe,

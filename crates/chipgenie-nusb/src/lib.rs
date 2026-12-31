@@ -614,6 +614,34 @@ pub fn probe_device_info(
     probe_device_info_detailed(target, db, probe_selection, usbfs_node).map_err(String::from)
 }
 
+/// Discover default database files (`chips.toml` base and `chipgenie.toml`
+/// overlay) across standard runtime search directories.
+pub fn discover_database_files() -> Vec<PathBuf> {
+    let mut dirs = vec![PathBuf::from("."), PathBuf::from("data")];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            dirs.push(dir.to_path_buf());
+            dirs.push(dir.join("data"));
+            dirs.push(dir.join("../../data"));
+        }
+    }
+
+    let find_first = |filename: &str| -> Option<PathBuf> {
+        dirs.iter()
+            .map(|dir| dir.join(filename))
+            .find(|path| path.is_file())
+    };
+
+    let mut found = Vec::new();
+    if let Some(base) = find_first("chips.toml") {
+        found.push(base);
+    }
+    if let Some(overlay) = find_first("chipgenie.toml") {
+        found.push(overlay);
+    }
+    found
+}
+
 /// Build a descriptor-only `DeviceReport` without claiming any USB interface or
 /// detaching kernel drivers (safe for non-mass-storage devices or when
 /// `--probe-vendor none` is desired).

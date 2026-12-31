@@ -109,16 +109,23 @@ mod app {
                     }));
 
                     cx.spawn(async move |this, cx| {
-                        let result = webusb::fetch_database("./chips.toml").await;
-                        match result {
-                            Ok(loaded) => {
+                        let base = webusb::fetch_database("./chips.toml").await.ok();
+                        let overlay = webusb::fetch_database("./chipgenie.toml").await.ok();
+                        let merged = match (base, overlay) {
+                            (Some(b), Some(o)) => Some(b.merge(&o)),
+                            (Some(b), None) => Some(b),
+                            (None, Some(o)) => Some(o),
+                            (None, None) => None,
+                        };
+                        match merged {
+                            Some(loaded) => {
                                 *db_for_fetch.borrow_mut() = Some(Rc::new(loaded));
                             }
-                            Err(_) => {
+                            None => {
                                 let _ = this.update(cx, |view, cx| {
                                     view.set_notice(
                                         Some(
-                                            "chips.toml not found; running without database lookup."
+                                            "chips.toml / chipgenie.toml not found; running without database lookup."
                                                 .to_string(),
                                         ),
                                         cx,

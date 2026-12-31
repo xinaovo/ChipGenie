@@ -8,7 +8,10 @@ use chipgenie_core::{
     render_report_text, report_to_json, Database, UsbDeviceSummary, VendorFamily,
     VendorProbeSelection,
 };
-use chipgenie_nusb::{list_devices, parse_usbfs_bus_addr, probe_device_info, summarize_device};
+use chipgenie_nusb::{
+    discover_database_files, list_devices, parse_usbfs_bus_addr, probe_device_info,
+    summarize_device,
+};
 use clap::{Parser, Subcommand};
 use nusb::DeviceInfo;
 
@@ -47,11 +50,12 @@ enum Command {
         /// Select a device by hex vendor:product ID (case-insensitive).
         #[arg(long, value_name = "VID:PID")]
         device: Option<String>,
-        /// Path to chips.toml database (defaults to ./chips.toml,
-        /// next to the executable, data/chips.toml, or the embedded database
-        /// when built with the `embedded-db` feature).
+        /// Path to a chips.toml / chipgenie.toml database. Repeat to load and
+        /// merge multiple files (later files take precedence). Defaults to
+        /// discovered chips.toml + chipgenie.toml, or the embedded database
+        /// when built with the `embedded-db` feature.
         #[arg(long, value_name = "PATH")]
-        db: Option<PathBuf>,
+        db: Vec<PathBuf>,
         /// Output one JSON object.
         #[arg(long)]
         json: bool,
@@ -102,7 +106,7 @@ fn run() -> Result<(), String> {
             probe_vendor,
         } => cmd_info(
             device.as_deref(),
-            db.as_deref(),
+            &db,
             json,
             no_vendor_probe,
             &probe_vendor,
@@ -196,58 +200,59 @@ fn select_device(
         .ok_or_else(|| "no USB mass storage device found".to_string())
 }
 
-/// Resolve and load the TOML database. Returns `(database, warning)`.
-fn load_database(explicit: Option<&Path>) -> Result<(Option<Database>, Option<String>), String> {
-    if let Some(path) = explicit {
-        let db = Database::from_file(path)
-            .map_err(|err| format!("failed to load database {}: {err}", path.display()))?;
+/// Resolve and load one or more TOML databases. Returns `(database, warning)`.
+fn load_database(explicit: &[PathBuf]) -> Result<(Option<Database>, Option<String>), String> {
+    if !explicit.is_empty() {
+        let db = Database::from_files(explicit)
+            .map_err(|err| format!("failed to load database: {err}"))?;
         return Ok((Some(db), None));
     }
 
-    let mut candidates: Vec<PathBuf> = vec![
-        PathBuf::from("chips.toml"),
-        PathBuf::from("data/chips.toml"),
-    ];
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("chips.toml"));
-            candidates.push(dir.join("data/chips.toml"));
-            // Workspace layout: ChipGenie/target/debug/chipgenie -> ChipGenie/data/chips.toml
-            candidates.push(dir.join("../../data/chips.toml"));
-        }
-    }
-
-    let mut last_error: Option<String> = None;
-    for candidate in candidates {
-        if !candidate.is_file() {
-            continue;
-        }
-        match Database::from_file(&candidate) {
-            Ok(db) => return Ok((Some(db), None)),
-            Err(err) => {
-                last_error = Some(format!(
-                    "failed to load database {}: {err}",
-                    candidate.display()
-                ));
+    let discovered = discover_database_files();
+    if !discovered.is_empty() {
+        let mut merged: Option<Database> = None;
+        let mut last_error: Option<String> = None;
+        for path in discovered {
+            match Database::from_file(&path) {
+                Ok(db) => {
+                    merged = Some(match merged {
+                        Some(base) => base.merge(&db),
+                        None => db,
+                    });
+                }
+                Err(err) => {
+                    last_error = Some(format!(
+                        "failed to load database {}: {err}",
+                        path.display()
+                    ));
+                }
             }
+        }
+        if let Some(db) = merged {
+            return Ok((Some(db), last_error));
+        }
+        #[cfg(feature = "embedded-db")]
+        {
+            let db = Database::embedded();
+            let warning = last_error.map(|err| format!("{err}; using embedded database"));
+            return Ok((Some(db), warning));
+        }
+        #[cfg(not(feature = "embedded-db"))]
+        {
+            let msg = last_error.unwrap_or_else(|| "failed to load databases".to_string());
+            return Err(format!(
+                "{msg}; this build has no embedded database, provide a valid --db <path>"
+            ));
         }
     }
 
     #[cfg(feature = "embedded-db")]
     {
-        let db = Database::embedded();
-        let warning = last_error.map(|err| format!("{err}; using embedded database"));
-        Ok((Some(db), warning))
+        Ok((Some(Database::embedded()), None))
     }
     #[cfg(not(feature = "embedded-db"))]
     {
-        let msg = match last_error {
-            Some(err) => {
-                format!("{err}; this build has no embedded database, provide a valid --db <path>")
-            }
-            None => "this build has no embedded database; pass --db <path> or place chips.toml in ./data/chips.toml or next to the executable".to_string(),
-        };
-        Err(msg)
+        Err("this build has no embedded database; pass --db <path> or place chips.toml / chipgenie.toml in ./data/ or next to the executable".to_string())
     }
 }
 
@@ -308,7 +313,7 @@ fn parse_vendor_selection(
 
 fn cmd_info(
     device_selector: Option<&str>,
-    db_path: Option<&Path>,
+    db_paths: &[PathBuf],
     json: bool,
     no_vendor_probe: bool,
     probe_vendor: &str,
@@ -317,7 +322,7 @@ fn cmd_info(
     let devices = list_devices()?;
     let target = select_device(&devices, device_selector, linux_usbfs_node)?;
     let probe_selection = parse_vendor_selection(no_vendor_probe, probe_vendor)?;
-    let (db, warning) = load_database(db_path)?;
+    let (db, warning) = load_database(db_paths)?;
     if let Some(warning) = warning {
         eprintln!("warning: {warning}");
     }

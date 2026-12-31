@@ -29,5 +29,8 @@ cp "${ROOT_DIR}/packaging/macos/Info.plist" "${APP_BUNDLE}/Contents/Info.plist"
 if [[ -f "${ROOT_DIR}/data/chips.toml" ]]; then
     cp "${ROOT_DIR}/data/chips.toml" "${APP_BUNDLE}/Contents/MacOS/chips.toml"
 fi
+if [[ -f "${ROOT_DIR}/data/chipgenie.toml" ]]; then
+    cp "${ROOT_DIR}/data/chipgenie.toml" "${APP_BUNDLE}/Contents/MacOS/chipgenie.toml"
+fi
 
 echo "Built macOS app bundle: ${APP_BUNDLE}"

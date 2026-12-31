@@ -28,7 +28,8 @@ Clean-room Rust replacement for ChipGenius (CLI, GPUI desktop GUI, and WebUSB fr
   - Innostor (`INQU`, `NFTL`, `NAND`)
   - SSS/Toshiba (`FF 02`/`FF 07`/reset/retry, CID parsing)
   - Skymedi (`CA` inquiry, register save/update, `C8` flash read)
-  - FirstChip (`F1 01 ... A0`, `F1 00 ... A1`)
+  - FirstChip (`F1 01 ... A0`, `F1 00 ... 40 ... A0`, `F1 00 ... B2`,
+    `F1 00 ... A1`) — FC1178/FC1179/FC2199/FC2279/FC3379/ZC3270/ZC3271/ZC3281
   - IS918 / Buildwin (`E0 10 06 90 ...` BW, `CA 00/0F ... AS` IS918M_GA)
   - iCreate (`12 00 00 00 4F 00`, `C2 01 90 ... 69 BA`)
   - SiliconGo / Yeestor (`A1`, `A5`)
@@ -140,16 +141,18 @@ active USB mass-storage interfaces.
 
 ## Database
 
-The runtime database is `ChipGenie/data/chips.toml`. The CLI resolves a database
-in this order:
+The runtime database is `ChipGenie/data/chips.toml` plus ChipGenie's own
+overlay file `ChipGenie/data/chipgenie.toml`. Pass `--db <path>` multiple times
+to load and merge custom TOML files (later files take precedence on matching
+USB VID/PID and flash ID prefixes). When `--db` is omitted, ChipGenie resolves
+`chips.toml` (base) and `chipgenie.toml` (overlay) in this order:
 
-1. `--db <path>`
-2. `./chips.toml`, then `./data/chips.toml`
-3. `chips.toml` / `data/chips.toml` next to the executable
-4. `data/chips.toml` in the workspace layout
-5. fallback: the static Rust data generated at compile time from
-   `data/chips.toml` by the PyMeta macro in `database.rs` (no runtime TOML
-   parsing is involved)
+1. `./`, then `./data/`
+2. next to the executable, then `<exe>/data/`
+3. `data/` in the workspace layout
+4. fallback: the static Rust data generated at compile time from
+   `data/chips.toml` and `data/chipgenie.toml` by the PyMeta macro in
+   `database.rs` (no runtime TOML parsing is involved)
 
 Schema (see `data/chips.toml`):
 

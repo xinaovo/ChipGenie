@@ -1,0 +1,22 @@
+format_version = 1
+date = "2026-12-30"
+source = "ChipGenie database additions"
+
+# FirstChip default VID/PID used by USB 3.0 FC3379/ZC3281 and newer USB 2.0 controllers.
+[[usb]]
+vid = "346D"
+pid = "5678"
+chip_vendor = "FirstChip"
+chip_model = "FC3379/ZC3281"
+brand_vendor = ""
+description = "FirstChip USB Flash Drive"
+tool_version = ""
+
+[[usb]]
+vid = "346D"
+pid = "*"
+chip_vendor = "FirstChip"
+chip_model = ""
+brand_vendor = ""
+description = "FirstChip USB Device"
+tool_version = ""
