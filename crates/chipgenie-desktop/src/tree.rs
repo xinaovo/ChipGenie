@@ -78,7 +78,7 @@ pub fn device_node_id(bus: &str, address: u8) -> String {
 
 /// Build an indented list of [`UsbTreeNode`] rows grouped by bus and ordered by
 /// `port_chain` hierarchy.
-pub fn build_usb_tree(devices: &[TreeDevice]) -> Vec<UsbTreeNode> {
+pub fn build_usb_tree(devices: &[TreeDevice], lang: chipgenie_ui::Language) -> Vec<UsbTreeNode> {
     let mut by_bus: BTreeMap<String, Vec<&TreeDevice>> = BTreeMap::new();
     for dev in devices {
         by_bus.entry(dev.bus.clone()).or_default().push(dev);
@@ -102,7 +102,7 @@ pub fn build_usb_tree(devices: &[TreeDevice]) -> Vec<UsbTreeNode> {
         nodes.push(UsbTreeNode {
             id: format!("bus:{bus}"),
             depth: 0,
-            label: format!("Bus {bus}"),
+            label: lang.bus_label(&bus),
             selectable: false,
             is_mass_storage: false,
         });
@@ -162,7 +162,7 @@ mod tests {
             dev("1", 6, &[1, 1], (0x1e3d, 0x2093), None, false, true),
         ];
 
-        let tree = build_usb_tree(&devices);
+        let tree = build_usb_tree(&devices, chipgenie_ui::Language::En);
         assert_eq!(tree.len(), 6);
         assert_eq!(tree[0].label, "Bus 1");
         assert!(!tree[0].selectable);

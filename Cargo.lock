@@ -819,9 +819,13 @@ dependencies = [
  "chipgenie-nusb",
  "chipgenie-ui",
  "clap",
+ "dirs",
  "gpui",
  "gpui_platform",
  "nusb",
+ "serde",
+ "serde_json",
+ "sys-locale",
 ]
 
 [[package]]

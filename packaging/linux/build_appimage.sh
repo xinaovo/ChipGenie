@@ -45,11 +45,18 @@ if [[ "$(id -u)" -ne 0 && "${SKIP_ELEVATE}" != "1" && "${CHIPGENIE_ELEVATE_ATTEM
     if command -v pkexec >/dev/null 2>&1 && command -v env >/dev/null 2>&1; then
         ENV_BIN="$(command -v env)"
         ENV_ARGS=(CHIPGENIE_ELEVATE_ATTEMPTED=1 NO_AT_BRIDGE=1)
-        for var in DISPLAY XAUTHORITY WAYLAND_DISPLAY XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS XDG_SESSION_TYPE LANG; do
+        for var in DISPLAY XAUTHORITY WAYLAND_DISPLAY XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS XDG_SESSION_TYPE LANG LC_ALL LC_MESSAGES CHIPGENIE_CONFIG_DIR; do
             if [[ -n "${!var:-}" ]]; then
                 ENV_ARGS+=("${var}=${!var}")
             fi
         done
+        if [[ -z "${CHIPGENIE_CONFIG_DIR:-}" ]]; then
+            if [[ -n "${XDG_CONFIG_HOME:-}" ]]; then
+                ENV_ARGS+=("CHIPGENIE_CONFIG_DIR=${XDG_CONFIG_HOME}/chipgenie")
+            elif [[ -n "${HOME:-}" ]]; then
+                ENV_ARGS+=("CHIPGENIE_CONFIG_DIR=${HOME}/.config/chipgenie")
+            fi
+        fi
         if [[ -z "${XAUTHORITY:-}" && -n "${HOME:-}" && -f "${HOME}/.Xauthority" ]]; then
             ENV_ARGS+=("XAUTHORITY=${HOME}/.Xauthority")
         fi

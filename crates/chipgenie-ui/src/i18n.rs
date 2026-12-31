@@ -1,0 +1,362 @@
+#![forbid(unsafe_code)]
+//! Localization strings for ChipGenie UI (English and Simplified Chinese).
+
+/// Supported UI languages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Language {
+    #[default]
+    En,
+    ZhCn,
+}
+
+impl Language {
+    pub const ALL: &'static [Language] = &[Language::En, Language::ZhCn];
+
+    /// Short serialized identifier stored in user preferences.
+    pub const fn code(self) -> &'static str {
+        match self {
+            Language::En => "en",
+            Language::ZhCn => "zh_cn",
+        }
+    }
+
+    /// Parse a saved preference code.
+    pub fn from_code(code: &str) -> Option<Self> {
+        match code.trim().to_ascii_lowercase().as_str() {
+            "en" => Some(Language::En),
+            "zh_cn" | "zh-cn" => Some(Language::ZhCn),
+            _ => None,
+        }
+    }
+
+    /// Detect UI language from an OS/browser locale tag (e.g. `zh_CN.UTF-8`,
+    /// `zh-Hans-CN`). Falls back to English for unsupported locales.
+    pub fn from_locale(locale: &str) -> Self {
+        let base = locale
+            .split(['.', '@'])
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase()
+            .replace('_', "-");
+        if base == "zh"
+            || base.starts_with("zh-cn")
+            || base.starts_with("zh-hans")
+            || base.starts_with("zh-sg")
+        {
+            Language::ZhCn
+        } else {
+            Language::En
+        }
+    }
+
+    /// Native display name shown inside the language dropdown.
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Language::En => "English",
+            Language::ZhCn => "简体中文",
+        }
+    }
+
+    pub const fn usb_devices(self) -> &'static str {
+        match self {
+            Language::En => "USB Devices",
+            Language::ZhCn => "USB 设备",
+        }
+    }
+
+    pub const fn refresh(self) -> &'static str {
+        match self {
+            Language::En => "Refresh",
+            Language::ZhCn => "刷新",
+        }
+    }
+
+    pub const fn auto_refresh(self) -> &'static str {
+        match self {
+            Language::En => "Auto",
+            Language::ZhCn => "自动刷新",
+        }
+    }
+
+    pub const fn device_info(self) -> &'static str {
+        match self {
+            Language::En => "Device Info",
+            Language::ZhCn => "设备信息",
+        }
+    }
+
+    pub const fn select_usb_device(self) -> &'static str {
+        match self {
+            Language::En => "Select USB Device",
+            Language::ZhCn => "选择 USB 设备",
+        }
+    }
+
+    pub const fn no_usb_devices(self) -> &'static str {
+        match self {
+            Language::En => "No USB devices found",
+            Language::ZhCn => "未检测到 USB 设备",
+        }
+    }
+
+    pub const fn prompt_select_tree(self) -> &'static str {
+        match self {
+            Language::En => "Select a USB device from the list.",
+            Language::ZhCn => "请从左侧列表选择一个 USB 设备。",
+        }
+    }
+
+    pub const fn prompt_select_web(self) -> &'static str {
+        match self {
+            Language::En => "Select a USB device to inspect.",
+            Language::ZhCn => "请选择一个 USB 设备进行检测。",
+        }
+    }
+
+    pub fn probing(self, label: &str) -> String {
+        match self {
+            Language::En => format!("Probing {label}..."),
+            Language::ZhCn => format!("正在检测 {label}..."),
+        }
+    }
+
+    pub fn bus_label(self, bus: &str) -> String {
+        match self {
+            Language::En => format!("Bus {bus}"),
+            Language::ZhCn => format!("总线 {bus}"),
+        }
+    }
+
+    // Category titles
+    pub const fn cat_device(self) -> &'static str {
+        match self {
+            Language::En => "Device",
+            Language::ZhCn => "设备信息",
+        }
+    }
+
+    pub const fn cat_scsi(self) -> &'static str {
+        match self {
+            Language::En => "SCSI Inquiry",
+            Language::ZhCn => "SCSI 查询",
+        }
+    }
+
+    pub const fn cat_controller(self) -> &'static str {
+        match self {
+            Language::En => "Controller",
+            Language::ZhCn => "主控信息",
+        }
+    }
+
+    pub fn cat_flash(self, index: Option<usize>) -> String {
+        match (self, index) {
+            (Language::En, None) => "Flash".to_string(),
+            (Language::En, Some(n)) => format!("Flash {n}"),
+            (Language::ZhCn, None) => "闪存信息".to_string(),
+            (Language::ZhCn, Some(n)) => format!("闪存 {n}"),
+        }
+    }
+
+    pub const fn cat_diagnostics(self) -> &'static str {
+        match self {
+            Language::En => "Diagnostics",
+            Language::ZhCn => "诊断信息",
+        }
+    }
+
+    // Field labels
+    pub const fn description(self) -> &'static str {
+        match self {
+            Language::En => "Description",
+            Language::ZhCn => "设备描述",
+        }
+    }
+
+    pub const fn device_type(self) -> &'static str {
+        match self {
+            Language::En => "Device Type",
+            Language::ZhCn => "设备类型",
+        }
+    }
+
+    pub const fn usb_version(self) -> &'static str {
+        match self {
+            Language::En => "USB Version",
+            Language::ZhCn => "协议版本",
+        }
+    }
+
+    pub const fn speed(self) -> &'static str {
+        match self {
+            Language::En => "Speed",
+            Language::ZhCn => "当前速度",
+        }
+    }
+
+    pub const fn max_current(self) -> &'static str {
+        match self {
+            Language::En => "Max Current",
+            Language::ZhCn => "最大电流",
+        }
+    }
+
+    pub const fn usb_device_id(self) -> &'static str {
+        match self {
+            Language::En => "USB Device ID",
+            Language::ZhCn => "USB 设备 ID",
+        }
+    }
+
+    pub const fn serial_number(self) -> &'static str {
+        match self {
+            Language::En => "Serial Number",
+            Language::ZhCn => "序列号",
+        }
+    }
+
+    pub const fn device_vendor(self) -> &'static str {
+        match self {
+            Language::En => "Device Vendor",
+            Language::ZhCn => "设备厂商",
+        }
+    }
+
+    pub const fn device_name(self) -> &'static str {
+        match self {
+            Language::En => "Device Name",
+            Language::ZhCn => "设备名称",
+        }
+    }
+
+    pub const fn device_revision(self) -> &'static str {
+        match self {
+            Language::En => "Device Revision",
+            Language::ZhCn => "设备版本",
+        }
+    }
+
+    pub const fn manufacturer(self) -> &'static str {
+        match self {
+            Language::En => "Manufacturer",
+            Language::ZhCn => "厂商",
+        }
+    }
+
+    pub const fn product_model(self) -> &'static str {
+        match self {
+            Language::En => "Product Model",
+            Language::ZhCn => "产品型号",
+        }
+    }
+
+    pub const fn product_revision(self) -> &'static str {
+        match self {
+            Language::En => "Product Revision",
+            Language::ZhCn => "产品版本",
+        }
+    }
+
+    pub const fn reported_capacity_scsi(self) -> &'static str {
+        match self {
+            Language::En => "Reported Capacity (SCSI)",
+            Language::ZhCn => "报告容量 (SCSI)",
+        }
+    }
+
+    pub const fn controller_vendor(self) -> &'static str {
+        match self {
+            Language::En => "Controller Vendor",
+            Language::ZhCn => "主控厂商",
+        }
+    }
+
+    pub const fn controller_part_number(self) -> &'static str {
+        match self {
+            Language::En => "Controller Part-Number",
+            Language::ZhCn => "主控型号",
+        }
+    }
+
+    pub const fn firmware(self) -> &'static str {
+        match self {
+            Language::En => "Firmware",
+            Language::ZhCn => "固件版本",
+        }
+    }
+
+    pub const fn flash_part_number(self) -> &'static str {
+        match self {
+            Language::En => "Flash Part Number",
+            Language::ZhCn => "闪存型号",
+        }
+    }
+
+    pub const fn flash_id(self) -> &'static str {
+        match self {
+            Language::En => "Flash ID",
+            Language::ZhCn => "闪存 ID",
+        }
+    }
+
+    pub const fn flash_configuration(self) -> &'static str {
+        match self {
+            Language::En => "Flash Configuration",
+            Language::ZhCn => "闪存配置",
+        }
+    }
+
+    pub const fn flash_capacity(self) -> &'static str {
+        match self {
+            Language::En => "Flash Capacity",
+            Language::ZhCn => "闪存容量",
+        }
+    }
+
+    pub const fn vendor_probe_error(self) -> &'static str {
+        match self {
+            Language::En => "Vendor Probe Error",
+            Language::ZhCn => "主控探测错误",
+        }
+    }
+
+    pub const fn scsi_error(self) -> &'static str {
+        match self {
+            Language::En => "SCSI Error",
+            Language::ZhCn => "SCSI 错误",
+        }
+    }
+
+    pub const fn unknown(self) -> &'static str {
+        match self {
+            Language::En => "Unknown",
+            Language::ZhCn => "未知",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_locales_with_english_fallback() {
+        assert_eq!(Language::from_locale("zh_CN.UTF-8"), Language::ZhCn);
+        assert_eq!(Language::from_locale("zh-CN"), Language::ZhCn);
+        assert_eq!(Language::from_locale("zh-Hans-CN"), Language::ZhCn);
+        assert_eq!(Language::from_locale("zh"), Language::ZhCn);
+        assert_eq!(Language::from_locale("zh_SG"), Language::ZhCn);
+        assert_eq!(Language::from_locale("en_US.UTF-8"), Language::En);
+        assert_eq!(Language::from_locale("fr_FR"), Language::En);
+        assert_eq!(Language::from_locale(""), Language::En);
+    }
+
+    #[test]
+    fn roundtrips_saved_language_codes() {
+        for lang in Language::ALL {
+            assert_eq!(Language::from_code(lang.code()), Some(*lang));
+        }
+        assert_eq!(Language::from_code("invalid"), None);
+    }
+}

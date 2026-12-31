@@ -21,6 +21,9 @@ pub const FORWARDED_ENV_VARS: &[&str] = &[
     "DBUS_SESSION_BUS_ADDRESS",
     "XDG_SESSION_TYPE",
     "LANG",
+    "LC_ALL",
+    "LC_MESSAGES",
+    "CHIPGENIE_CONFIG_DIR",
 ];
 
 /// Parse the real UID from the contents of `/proc/self/status`.
@@ -46,14 +49,24 @@ where
         "NO_AT_BRIDGE=1".to_string(),
     ];
     let mut has_xauthority = false;
+    let mut has_config_dir = false;
     for name in FORWARDED_ENV_VARS {
         if let Some(val) = get_var(name) {
             if !val.is_empty() {
                 if *name == "XAUTHORITY" {
                     has_xauthority = true;
+                } else if *name == "CHIPGENIE_CONFIG_DIR" {
+                    has_config_dir = true;
                 }
                 vars.push(format!("{name}={val}"));
             }
+        }
+    }
+    if !has_config_dir {
+        if let Some(xdg) = get_var("XDG_CONFIG_HOME").filter(|s| !s.is_empty()) {
+            vars.push(format!("CHIPGENIE_CONFIG_DIR={xdg}/chipgenie"));
+        } else if let Some(home) = get_var("HOME").filter(|s| !s.is_empty()) {
+            vars.push(format!("CHIPGENIE_CONFIG_DIR={home}/.config/chipgenie"));
         }
     }
     if !has_xauthority {

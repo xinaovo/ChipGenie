@@ -1,14 +1,19 @@
 #![forbid(unsafe_code)]
 //! Shared high-contrast GPUI view for ChipGenie desktop and web.
 //!
-//! Desktop mode displays a left USB device tree pane and a right device info
-//! pane. Web mode omits the USB device tree pane and provides a single button
-//! to select a USB device through WebUSB.
+//! Desktop mode displays a resizable left USB device tree pane and a right
+//! categorized device info pane. Web mode omits the USB device tree pane and
+//! provides a single button to select a USB device through WebUSB.
 
-use chipgenie_core::DeviceReport;
+pub mod i18n;
+
+use chipgenie_core::{DeviceReport, FlashInfo};
 use gpui::{
-    div, prelude::*, px, rgb, Context, Div, FontWeight, SharedString, Stateful, Window,
+    div, prelude::*, px, rgb, Context, Div, FontWeight, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ScrollHandle, SharedString, Stateful, Window,
 };
+
+pub use i18n::Language;
 
 // High-contrast dark palette. No grey text is used on dark surfaces.
 const COLOR_BG: u32 = 0x080B12;
@@ -17,6 +22,7 @@ const COLOR_ROW: u32 = 0x151E30;
 const COLOR_ROW_HOVER: u32 = 0x1D2A44;
 const COLOR_SELECTED: u32 = 0x0369A1;
 const COLOR_BORDER: u32 = 0x334155;
+const COLOR_SPLITTER_ACTIVE: u32 = 0x7DD3FC;
 const COLOR_BTN: u32 = 0x0284C7;
 const COLOR_BTN_HOVER: u32 = 0x0369A1;
 const COLOR_TEXT: u32 = 0xFFFFFF;
@@ -24,6 +30,16 @@ const COLOR_LABEL: u32 = 0x7DD3FC;
 const COLOR_ACCENT_MSC: u32 = 0x4ADE80;
 const COLOR_WARNING: u32 = 0xFDE047;
 const COLOR_ERROR: u32 = 0xFCA5A5;
+const COLOR_SCROLL_TRACK: u32 = 0x151E30;
+const COLOR_SCROLL_THUMB: u32 = 0x7DD3FC;
+
+pub const DEFAULT_TREE_WIDTH: f32 = 340.0;
+pub const MIN_TREE_WIDTH: f32 = 220.0;
+pub const MAX_TREE_WIDTH: f32 = 640.0;
+const MIN_INFO_WIDTH: f32 = 280.0;
+const SPLITTER_WIDTH: f32 = 6.0;
+const SCROLLBAR_WIDTH: f32 = 10.0;
+const MIN_THUMB_HEIGHT: f32 = 28.0;
 
 /// One row in the USB device tree pane.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,12 +65,19 @@ pub enum ProbeStatus {
     Error(String),
 }
 
-/// A single key/value row rendered in the device info pane.
+/// A single key/value row rendered inside a device info category.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InfoRow {
     pub label: String,
     pub value: String,
     pub tone: InfoTone,
+}
+
+/// A named category card in the device info pane.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InfoSection {
+    pub title: String,
+    pub rows: Vec<InfoRow>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,111 +88,269 @@ pub enum InfoTone {
     Error,
 }
 
-/// Convert a [`DeviceReport`] into ordered, concise key/value rows.
-pub fn build_report_rows(report: &DeviceReport) -> Vec<InfoRow> {
-    let mut rows = Vec::new();
-    let push = |rows: &mut Vec<InfoRow>, label: &str, value: String, tone: InfoTone| {
-        if !value.trim().is_empty() {
-            rows.push(InfoRow {
-                label: label.to_string(),
-                value,
-                tone,
-            });
-        }
-    };
+fn push_non_empty(rows: &mut Vec<InfoRow>, label: &str, value: String, tone: InfoTone) {
+    if !value.trim().is_empty() {
+        rows.push(InfoRow {
+            label: label.to_string(),
+            value,
+            tone,
+        });
+    }
+}
 
-    push(&mut rows, "Description", report.description.clone(), InfoTone::Normal);
-    push(&mut rows, "Device Type", report.device_type.clone(), InfoTone::Normal);
-    push(
-        &mut rows,
-        "USB Version",
+fn format_flash_part_number(vendor: &str, part: Option<&str>) -> String {
+    match part.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(p) if !vendor.trim().is_empty() => format!("{} {p}", vendor.trim()),
+        Some(p) => p.to_string(),
+        None => vendor.trim().to_string(),
+    }
+}
+
+fn format_flash_configuration(
+    ce_label: &str,
+    kind: Option<&str>,
+    page_size: Option<&str>,
+) -> String {
+    let base = ce_label.trim();
+    let tech = match (
+        kind.map(str::trim).filter(|s| !s.is_empty()),
+        page_size.map(str::trim).filter(|s| !s.is_empty()),
+    ) {
+        (Some(k), Some(p)) => Some(format!("[{k}-{p}]")),
+        (Some(k), None) => Some(format!("[{k}]")),
+        (None, Some(p)) => Some(format!("[{p}]")),
+        (None, None) => None,
+    };
+    match (base.is_empty(), tech) {
+        (false, Some(t)) => format!("{base} {t}"),
+        (false, None) => base.to_string(),
+        (true, Some(t)) => t,
+        (true, None) => String::new(),
+    }
+}
+
+fn build_flash_section(flash: &FlashInfo, title: String, lang: Language) -> InfoSection {
+    let mut rows = Vec::new();
+    let part = format_flash_part_number(&flash.vendor, flash.part_number.as_deref());
+    push_non_empty(&mut rows, lang.flash_part_number(), part, InfoTone::Highlight);
+    push_non_empty(&mut rows, lang.flash_id(), flash.flash_id.clone(), InfoTone::Highlight);
+    let config = format_flash_configuration(
+        &flash.ce_label,
+        flash.kind.as_deref(),
+        flash.page_size.as_deref(),
+    );
+    push_non_empty(&mut rows, lang.flash_configuration(), config, InfoTone::Normal);
+    if let Some(ref cap) = flash.capacity {
+        push_non_empty(&mut rows, lang.flash_capacity(), cap.clone(), InfoTone::Highlight);
+    } else {
+        push_non_empty(
+            &mut rows,
+            lang.flash_capacity(),
+            lang.unknown().to_string(),
+            InfoTone::Warning,
+        );
+    }
+    InfoSection { title, rows }
+}
+
+/// Convert a [`DeviceReport`] into localized, categorized sections.
+///
+/// Flash entries are split into `Flash Part Number`, `Flash ID`,
+/// `Flash Configuration` (without capacity), and `Flash Capacity` (NAND-derived
+/// only).
+pub fn build_report_sections(report: &DeviceReport, lang: Language) -> Vec<InfoSection> {
+    let mut sections = Vec::new();
+
+    // 1. Device
+    let mut device_rows = Vec::new();
+    push_non_empty(&mut device_rows, lang.description(), report.description.clone(), InfoTone::Normal);
+    push_non_empty(&mut device_rows, lang.device_type(), report.device_type.clone(), InfoTone::Normal);
+    push_non_empty(
+        &mut device_rows,
+        lang.usb_version(),
         format!("USB {}", report.protocol_version),
         InfoTone::Normal,
     );
-    push(&mut rows, "Speed", report.speed.clone(), InfoTone::Normal);
+    push_non_empty(&mut device_rows, lang.speed(), report.speed.clone(), InfoTone::Normal);
     if let Some(ma) = report.max_current_ma {
-        push(&mut rows, "Max Current", format!("{ma} mA"), InfoTone::Normal);
+        push_non_empty(&mut device_rows, lang.max_current(), format!("{ma} mA"), InfoTone::Normal);
     }
-    push(
-        &mut rows,
-        "USB Device ID",
+    push_non_empty(
+        &mut device_rows,
+        lang.usb_device_id(),
         format!("VID = {} PID = {}", report.vendor_id, report.product_id),
         InfoTone::Highlight,
     );
-    push(&mut rows, "Serial Number", report.serial_number.clone(), InfoTone::Normal);
-    push(&mut rows, "Device Vendor", report.device_vendor.clone(), InfoTone::Normal);
-    push(&mut rows, "Device Name", report.device_name.clone(), InfoTone::Normal);
-    push(&mut rows, "Device Revision", report.device_revision.clone(), InfoTone::Normal);
+    push_non_empty(&mut device_rows, lang.serial_number(), report.serial_number.clone(), InfoTone::Normal);
+    push_non_empty(&mut device_rows, lang.device_vendor(), report.device_vendor.clone(), InfoTone::Normal);
+    push_non_empty(&mut device_rows, lang.device_name(), report.device_name.clone(), InfoTone::Normal);
+    push_non_empty(&mut device_rows, lang.device_revision(), report.device_revision.clone(), InfoTone::Normal);
+    if !device_rows.is_empty() {
+        sections.push(InfoSection {
+            title: lang.cat_device().to_string(),
+            rows: device_rows,
+        });
+    }
 
+    // 2. SCSI Inquiry
+    let mut scsi_rows = Vec::new();
     if let Some(ref v) = report.manufacturer {
-        push(&mut rows, "Manufacturer", v.clone(), InfoTone::Normal);
+        push_non_empty(&mut scsi_rows, lang.manufacturer(), v.clone(), InfoTone::Normal);
     }
     if let Some(ref v) = report.product_model {
-        push(&mut rows, "Product Model", v.clone(), InfoTone::Normal);
+        push_non_empty(&mut scsi_rows, lang.product_model(), v.clone(), InfoTone::Normal);
     }
     if let Some(ref v) = report.product_revision {
-        push(&mut rows, "Product Revision", v.clone(), InfoTone::Normal);
+        push_non_empty(&mut scsi_rows, lang.product_revision(), v.clone(), InfoTone::Normal);
     }
-
-    if let Some(ref v) = report.controller_vendor {
-        push(&mut rows, "Controller Vendor", v.clone(), InfoTone::Highlight);
-    }
-    if let Some(ref v) = report.controller_part_number {
-        push(&mut rows, "Controller Part-Number", v.clone(), InfoTone::Highlight);
-    } else if let Some(ref v) = report.controller_part {
-        push(&mut rows, "Controller Part-Number", v.clone(), InfoTone::Highlight);
-    }
-    if let Some(ref v) = report.firmware {
-        push(&mut rows, "Firmware", v.clone(), InfoTone::Normal);
-    }
-
-    if !report.flashes.is_empty() {
-        for (idx, flash) in report.flashes.iter().enumerate() {
-            let label = if report.flashes.len() == 1 {
-                "Flash ID Code".to_string()
-            } else {
-                format!("Flash {} ID Code", idx + 1)
-            };
-            push(&mut rows, &label, flash.line.clone(), InfoTone::Highlight);
-            if let Some(ref cap) = flash.capacity {
-                let cap_label = if report.flashes.len() == 1 {
-                    "Flash Capacity".to_string()
-                } else {
-                    format!("Flash {} Capacity", idx + 1)
-                };
-                push(&mut rows, &cap_label, cap.clone(), InfoTone::Highlight);
-            }
-        }
-    } else if let Some(ref line) = report.flash_line {
-        push(&mut rows, "Flash ID Code", line.clone(), InfoTone::Highlight);
-    }
-
     if let Some(ref reported) = report.reported_capacity {
-        push(
-            &mut rows,
-            "Reported Capacity (SCSI)",
+        push_non_empty(
+            &mut scsi_rows,
+            lang.reported_capacity_scsi(),
             reported.clone(),
             InfoTone::Warning,
         );
     }
-    if let Some(ref err) = report.vendor_probe_error {
-        push(&mut rows, "Vendor Probe Error", err.clone(), InfoTone::Error);
-    }
-    if let Some(ref err) = report.scsi_error {
-        push(&mut rows, "SCSI Error", err.clone(), InfoTone::Error);
+    if !scsi_rows.is_empty() {
+        sections.push(InfoSection {
+            title: lang.cat_scsi().to_string(),
+            rows: scsi_rows,
+        });
     }
 
-    rows
+    // 3. Controller
+    let mut ctrl_rows = Vec::new();
+    if let Some(ref v) = report.controller_vendor {
+        push_non_empty(&mut ctrl_rows, lang.controller_vendor(), v.clone(), InfoTone::Highlight);
+    }
+    if let Some(ref v) = report.controller_part_number {
+        push_non_empty(&mut ctrl_rows, lang.controller_part_number(), v.clone(), InfoTone::Highlight);
+    } else if let Some(ref v) = report.controller_part {
+        push_non_empty(&mut ctrl_rows, lang.controller_part_number(), v.clone(), InfoTone::Highlight);
+    }
+    if let Some(ref v) = report.firmware {
+        push_non_empty(&mut ctrl_rows, lang.firmware(), v.clone(), InfoTone::Normal);
+    }
+    if !ctrl_rows.is_empty() {
+        sections.push(InfoSection {
+            title: lang.cat_controller().to_string(),
+            rows: ctrl_rows,
+        });
+    }
+
+    // 4. Flash (split fields, one category per chip)
+    if !report.flashes.is_empty() {
+        let multi = report.flashes.len() > 1;
+        for (idx, flash) in report.flashes.iter().enumerate() {
+            let title = lang.cat_flash(if multi { Some(idx + 1) } else { None });
+            sections.push(build_flash_section(flash, title, lang));
+        }
+    } else if report.flash_id.is_some()
+        || report.flash_vendor.is_some()
+        || report.flash_part_number.is_some()
+        || report.flash_ce_label.is_some()
+        || report.flash_capacity.is_some()
+    {
+        let mut flash_rows = Vec::new();
+        let part = format_flash_part_number(
+            report.flash_vendor.as_deref().unwrap_or(""),
+            report.flash_part_number.as_deref(),
+        );
+        push_non_empty(&mut flash_rows, lang.flash_part_number(), part, InfoTone::Highlight);
+        if let Some(ref id) = report.flash_id {
+            push_non_empty(&mut flash_rows, lang.flash_id(), id.clone(), InfoTone::Highlight);
+        }
+        let config = format_flash_configuration(
+            report.flash_ce_label.as_deref().unwrap_or(""),
+            report.flash_kind.as_deref(),
+            report.flash_page_size.as_deref(),
+        );
+        push_non_empty(&mut flash_rows, lang.flash_configuration(), config, InfoTone::Normal);
+        if let Some(ref cap) = report.flash_capacity {
+            push_non_empty(&mut flash_rows, lang.flash_capacity(), cap.clone(), InfoTone::Highlight);
+        }
+        if !flash_rows.is_empty() {
+            sections.push(InfoSection {
+                title: lang.cat_flash(None),
+                rows: flash_rows,
+            });
+        }
+    }
+
+    // 5. Diagnostics
+    let mut diag_rows = Vec::new();
+    if let Some(ref err) = report.vendor_probe_error {
+        push_non_empty(&mut diag_rows, lang.vendor_probe_error(), err.clone(), InfoTone::Error);
+    }
+    if let Some(ref err) = report.scsi_error {
+        push_non_empty(&mut diag_rows, lang.scsi_error(), err.clone(), InfoTone::Error);
+    }
+    if !diag_rows.is_empty() {
+        sections.push(InfoSection {
+            title: lang.cat_diagnostics().to_string(),
+            rows: diag_rows,
+        });
+    }
+
+    sections
+}
+
+/// Flatten [`build_report_sections`] into rows (convenience helper for tests).
+pub fn build_report_rows(report: &DeviceReport, lang: Language) -> Vec<InfoRow> {
+    build_report_sections(report, lang)
+        .into_iter()
+        .flat_map(|s| s.rows)
+        .collect()
 }
 
 pub type SelectCallback =
     Box<dyn Fn(String, &mut ChipGenieView, &mut Window, &mut Context<ChipGenieView>)>;
 pub type ActionCallback =
     Box<dyn Fn(&mut ChipGenieView, &mut Window, &mut Context<ChipGenieView>)>;
+pub type LanguageCallback =
+    Box<dyn Fn(Language, &mut ChipGenieView, &mut Window, &mut Context<ChipGenieView>)>;
+pub type BoolCallback =
+    Box<dyn Fn(bool, &mut ChipGenieView, &mut Window, &mut Context<ChipGenieView>)>;
+pub type FloatCallback =
+    Box<dyn Fn(f32, &mut ChipGenieView, &mut Window, &mut Context<ChipGenieView>)>;
+
+/// Clamp the tree pane width against the configured bounds and viewport size.
+pub fn clamp_tree_width(width: f32, viewport_width: f32) -> f32 {
+    let dynamic_max = if viewport_width > 0.0 {
+        (viewport_width - MIN_INFO_WIDTH - SPLITTER_WIDTH).clamp(MIN_TREE_WIDTH, MAX_TREE_WIDTH)
+    } else {
+        MAX_TREE_WIDTH
+    };
+    width.clamp(MIN_TREE_WIDTH, dynamic_max)
+}
+
+#[derive(Clone, Copy)]
+struct DragResize {
+    start_x: f32,
+    start_width: f32,
+}
+
+#[derive(Clone, Copy)]
+struct DragScrollbar {
+    start_y: f32,
+    start_offset_y: f32,
+    max_offset_y: f32,
+    track_height: f32,
+    thumb_height: f32,
+}
 
 /// Shared ChipGenie GPUI view used by both desktop and web frontends.
 pub struct ChipGenieView {
     show_device_tree: bool,
+    version: String,
+    language: Language,
+    lang_menu_open: bool,
+    auto_refresh: bool,
+    tree_width: f32,
+    resizing_tree: Option<DragResize>,
+    dragging_info_scroll: Option<DragScrollbar>,
+    info_scroll_handle: ScrollHandle,
+    tree_scroll_handle: ScrollHandle,
     nodes: Vec<UsbTreeNode>,
     selected_id: Option<String>,
     status: ProbeStatus,
@@ -177,6 +358,9 @@ pub struct ChipGenieView {
     on_select: Option<SelectCallback>,
     on_refresh: Option<ActionCallback>,
     on_pick_device: Option<ActionCallback>,
+    on_language_change: Option<LanguageCallback>,
+    on_auto_refresh_change: Option<BoolCallback>,
+    on_tree_width_change: Option<FloatCallback>,
 }
 
 impl ChipGenieView {
@@ -185,6 +369,15 @@ impl ChipGenieView {
     pub fn new(show_device_tree: bool) -> Self {
         Self {
             show_device_tree,
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            language: Language::En,
+            lang_menu_open: false,
+            auto_refresh: true,
+            tree_width: DEFAULT_TREE_WIDTH,
+            resizing_tree: None,
+            dragging_info_scroll: None,
+            info_scroll_handle: ScrollHandle::new(),
+            tree_scroll_handle: ScrollHandle::new(),
             nodes: Vec::new(),
             selected_id: None,
             status: ProbeStatus::Idle,
@@ -192,7 +385,38 @@ impl ChipGenieView {
             on_select: None,
             on_refresh: None,
             on_pick_device: None,
+            on_language_change: None,
+            on_auto_refresh_change: None,
+            on_tree_width_change: None,
         }
+    }
+
+    pub fn set_version(&mut self, version: impl Into<String>) {
+        self.version = version.into();
+    }
+
+    pub fn set_initial_language(&mut self, lang: Language) {
+        self.language = lang;
+    }
+
+    pub fn language(&self) -> Language {
+        self.language
+    }
+
+    pub fn set_initial_auto_refresh(&mut self, enabled: bool) {
+        self.auto_refresh = enabled;
+    }
+
+    pub fn auto_refresh(&self) -> bool {
+        self.auto_refresh
+    }
+
+    pub fn set_initial_tree_width(&mut self, width: f32) {
+        self.tree_width = width.clamp(MIN_TREE_WIDTH, MAX_TREE_WIDTH);
+    }
+
+    pub fn tree_width(&self) -> f32 {
+        self.tree_width
     }
 
     pub fn set_on_select(&mut self, callback: SelectCallback) {
@@ -207,6 +431,18 @@ impl ChipGenieView {
         self.on_pick_device = Some(callback);
     }
 
+    pub fn set_on_language_change(&mut self, callback: LanguageCallback) {
+        self.on_language_change = Some(callback);
+    }
+
+    pub fn set_on_auto_refresh_change(&mut self, callback: BoolCallback) {
+        self.on_auto_refresh_change = Some(callback);
+    }
+
+    pub fn set_on_tree_width_change(&mut self, callback: FloatCallback) {
+        self.on_tree_width_change = Some(callback);
+    }
+
     pub fn set_nodes(&mut self, nodes: Vec<UsbTreeNode>, cx: &mut Context<Self>) {
         self.nodes = nodes;
         cx.notify();
@@ -219,6 +455,7 @@ impl ChipGenieView {
 
     pub fn set_status(&mut self, status: ProbeStatus, cx: &mut Context<Self>) {
         self.status = status;
+        self.info_scroll_handle.set_offset(gpui::point(px(0.0), px(0.0)));
         cx.notify();
     }
 
@@ -230,59 +467,242 @@ impl ChipGenieView {
     fn render_button(
         &self,
         id: &'static str,
-        label: &'static str,
+        label: impl Into<SharedString>,
         on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         div()
             .id(id)
-            .px(px(12.0))
-            .py(px(6.0))
+            .flex_shrink_0()
+            .px(px(10.0))
+            .py(px(5.0))
             .rounded(px(4.0))
             .bg(rgb(COLOR_BTN))
             .hover(|style| style.bg(rgb(COLOR_BTN_HOVER)))
             .cursor_pointer()
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(rgb(COLOR_TEXT))
-            .child(label)
+            .child(label.into())
             .on_click(cx.listener(move |this, _event, window, cx| {
                 on_click(this, window, cx);
             }))
     }
 
-    fn render_tree_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let header = div()
+    fn render_auto_refresh_checkbox(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let checked = self.auto_refresh;
+        let box_el = div()
+            .w(px(15.0))
+            .h(px(15.0))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(3.0))
+            .border_1()
+            .border_color(rgb(if checked { COLOR_LABEL } else { COLOR_TEXT }))
+            .bg(rgb(if checked { COLOR_BTN } else { COLOR_ROW }))
+            .text_size(px(11.0))
+            .font_weight(FontWeight::BOLD)
+            .text_color(rgb(COLOR_TEXT))
+            .child(if checked { "✓" } else { "" });
+
+        div()
+            .id("auto-refresh-checkbox")
+            .flex_shrink_0()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(5.0))
+            .px(px(6.0))
+            .py(px(4.0))
+            .rounded(px(4.0))
+            .hover(|style| style.bg(rgb(COLOR_ROW_HOVER)))
+            .cursor_pointer()
+            .child(box_el)
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(rgb(COLOR_TEXT))
+                    .child(self.language.auto_refresh()),
+            )
+            .on_click(cx.listener(|this, _event, window, cx| {
+                let next = !this.auto_refresh;
+                this.auto_refresh = next;
+                if let Some(cb) = this.on_auto_refresh_change.take() {
+                    cb(next, this, window, cx);
+                    this.on_auto_refresh_change = Some(cb);
+                }
+                cx.notify();
+            }))
+    }
+
+    fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let lang = self.language;
+        let arrow = if self.lang_menu_open { "▲" } else { "▼" };
+
+        let mut lang_control = div().relative().flex_shrink_0().child(
+            div()
+                .id("lang-dropdown-btn")
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .px(px(8.0))
+                .py(px(4.0))
+                .rounded(px(4.0))
+                .bg(rgb(COLOR_ROW))
+                .border_1()
+                .border_color(rgb(if self.lang_menu_open {
+                    COLOR_LABEL
+                } else {
+                    COLOR_BORDER
+                }))
+                .hover(|style| style.bg(rgb(COLOR_ROW_HOVER)))
+                .cursor_pointer()
+                .text_size(px(12.0))
+                .text_color(rgb(COLOR_TEXT))
+                .child(lang.display_name())
+                .child(
+                    div()
+                        .text_size(px(9.0))
+                        .text_color(rgb(COLOR_LABEL))
+                        .child(arrow),
+                )
+                .on_click(cx.listener(|this, _event, _window, cx| {
+                    this.lang_menu_open = !this.lang_menu_open;
+                    cx.notify();
+                })),
+        );
+
+        if self.lang_menu_open {
+            let mut menu = div()
+                .absolute()
+                .bottom(px(30.0))
+                .left(px(0.0))
+                .min_w(px(110.0))
+                .flex()
+                .flex_col()
+                .p(px(4.0))
+                .gap(px(2.0))
+                .rounded(px(4.0))
+                .bg(rgb(COLOR_ROW))
+                .border_1()
+                .border_color(rgb(COLOR_LABEL));
+
+            for option in Language::ALL {
+                let opt = *option;
+                let selected = opt == self.language;
+                menu = menu.child(
+                    div()
+                        .id(SharedString::from(format!("lang-opt-{}", opt.code())))
+                        .w_full()
+                        .px(px(8.0))
+                        .py(px(5.0))
+                        .rounded(px(3.0))
+                        .bg(rgb(if selected { COLOR_SELECTED } else { COLOR_ROW }))
+                        .hover(|style| {
+                            style.bg(rgb(if selected {
+                                COLOR_SELECTED
+                            } else {
+                                COLOR_ROW_HOVER
+                            }))
+                        })
+                        .cursor_pointer()
+                        .text_size(px(12.0))
+                        .font_weight(if selected {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(rgb(COLOR_TEXT))
+                        .child(opt.display_name())
+                        .on_click(cx.listener(move |this, _event, window, cx| {
+                            this.lang_menu_open = false;
+                            if this.language != opt {
+                                this.language = opt;
+                                if let Some(cb) = this.on_language_change.take() {
+                                    cb(opt, this, window, cx);
+                                    this.on_language_change = Some(cb);
+                                }
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
+            lang_control = lang_control.child(menu);
+        }
+
+        div()
+            .flex_shrink_0()
             .flex()
             .flex_row()
             .items_center()
             .justify_between()
-            .px(px(12.0))
-            .py(px(10.0))
+            .gap(px(8.0))
+            .px(px(10.0))
+            .py(px(7.0))
+            .border_t_1()
+            .border_color(rgb(COLOR_BORDER))
+            .bg(rgb(COLOR_PANEL))
+            .child(lang_control)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(COLOR_LABEL))
+                    .child(SharedString::from(format!("v{}", self.version))),
+            )
+    }
+
+    fn render_tree_pane(&self, effective_width: f32, cx: &mut Context<Self>) -> impl IntoElement {
+        let lang = self.language;
+        let header = div()
+            .flex_shrink_0()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(6.0))
+            .px(px(10.0))
+            .py(px(8.0))
             .border_b_1()
             .border_color(rgb(COLOR_BORDER))
             .child(
                 div()
-                    .text_size(px(14.0))
+                    .text_size(px(13.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(COLOR_TEXT))
-                    .child("USB Devices"),
+                    .child(lang.usb_devices()),
             )
-            .child(self.render_button(
-                "refresh-btn",
-                "Refresh",
-                |this, window, cx| {
-                    if let Some(cb) = this.on_refresh.take() {
-                        cb(this, window, cx);
-                        this.on_refresh = Some(cb);
-                    }
-                },
-                cx,
-            ));
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(self.render_auto_refresh_checkbox(cx))
+                    .child(self.render_button(
+                        "refresh-btn",
+                        lang.refresh(),
+                        |this, window, cx| {
+                            if let Some(cb) = this.on_refresh.take() {
+                                cb(this, window, cx);
+                                this.on_refresh = Some(cb);
+                            }
+                        },
+                        cx,
+                    )),
+            );
 
         let mut list = div()
             .id("usb-tree-scroll")
+            .track_scroll(&self.tree_scroll_handle)
             .flex_1()
+            .min_h(px(0.0))
+            .w_full()
             .flex()
             .flex_col()
             .overflow_y_scroll()
@@ -296,7 +716,7 @@ impl ChipGenieView {
                     .py(px(8.0))
                     .text_size(px(13.0))
                     .text_color(rgb(COLOR_TEXT))
-                    .child("No USB devices found"),
+                    .child(lang.no_usb_devices()),
             );
         } else {
             for (idx, node) in self.nodes.iter().enumerate() {
@@ -315,6 +735,7 @@ impl ChipGenieView {
                 let mut row = div()
                     .id(SharedString::from(format!("node-{idx}")))
                     .w_full()
+                    .min_w(px(0.0))
                     .pl(indent)
                     .pr(px(8.0))
                     .py(px(6.0))
@@ -337,6 +758,7 @@ impl ChipGenieView {
                         .hover(|style| style.bg(rgb(COLOR_ROW_HOVER)))
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _event, window, cx| {
+                            this.lang_menu_open = false;
                             this.selected_id = Some(node_id.clone());
                             if let Some(cb) = this.on_select.take() {
                                 cb(node_id.clone(), this, window, cx);
@@ -351,35 +773,132 @@ impl ChipGenieView {
         }
 
         div()
-            .w(px(340.0))
-            .min_w(px(260.0))
+            .w(px(effective_width))
+            .min_w(px(MIN_TREE_WIDTH))
             .h_full()
+            .min_h(px(0.0))
+            .flex_shrink_0()
             .flex()
             .flex_col()
             .bg(rgb(COLOR_PANEL))
-            .border_r_1()
-            .border_color(rgb(COLOR_BORDER))
             .child(header)
             .child(list)
+            .child(self.render_footer(cx))
     }
 
-    fn render_info_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_splitter(&self, effective_width: f32, cx: &mut Context<Self>) -> impl IntoElement {
+        let active = self.resizing_tree.is_some();
+        div()
+            .id("tree-splitter")
+            .w(px(SPLITTER_WIDTH))
+            .h_full()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgb(COLOR_PANEL))
+            .hover(|style| style.bg(rgb(COLOR_ROW_HOVER)))
+            .child(
+                div()
+                    .w(px(if active { 2.0 } else { 1.0 }))
+                    .h_full()
+                    .bg(rgb(if active {
+                        COLOR_SPLITTER_ACTIVE
+                    } else {
+                        COLOR_BORDER
+                    })),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                    this.resizing_tree = Some(DragResize {
+                        start_x: f32::from(event.position.x),
+                        start_width: effective_width,
+                    });
+                    cx.notify();
+                }),
+            )
+    }
+
+    fn render_info_scrollbar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let max_offset_y = f32::from(self.info_scroll_handle.max_offset().y);
+        if max_offset_y <= 1.0 {
+            return None;
+        }
+        let track_height = f32::from(self.info_scroll_handle.bounds().size.height);
+        if track_height <= 1.0 {
+            return None;
+        }
+        let current_offset_y = (-f32::from(self.info_scroll_handle.offset().y)).clamp(0.0, max_offset_y);
+        let content_height = track_height + max_offset_y;
+        let thumb_height =
+            ((track_height / content_height) * track_height).clamp(MIN_THUMB_HEIGHT, track_height);
+        let usable_track = (track_height - thumb_height).max(0.0);
+        let thumb_top = if max_offset_y > 0.0 {
+            (current_offset_y / max_offset_y) * usable_track
+        } else {
+            0.0
+        };
+
+        Some(
+            div()
+                .id("info-scrollbar-track")
+                .w(px(SCROLLBAR_WIDTH))
+                .h_full()
+                .flex_shrink_0()
+                .relative()
+                .bg(rgb(COLOR_SCROLL_TRACK))
+                .border_l_1()
+                .border_color(rgb(COLOR_BORDER))
+                .child(
+                    div()
+                        .id("info-scrollbar-thumb")
+                        .absolute()
+                        .left(px(1.0))
+                        .right(px(1.0))
+                        .top(px(thumb_top))
+                        .h(px(thumb_height))
+                        .rounded(px(4.0))
+                        .bg(rgb(COLOR_SCROLL_THUMB))
+                        .cursor_pointer()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, event: &MouseDownEvent, _window, _cx| {
+                                this.dragging_info_scroll = Some(DragScrollbar {
+                                    start_y: f32::from(event.position.y),
+                                    start_offset_y: current_offset_y,
+                                    max_offset_y,
+                                    track_height,
+                                    thumb_height,
+                                });
+                            }),
+                        ),
+                ),
+        )
+    }
+
+    fn render_info_pane(&self, viewport_w: f32, cx: &mut Context<Self>) -> impl IntoElement {
+        let lang = self.language;
+        let compact = viewport_w > 0.0 && viewport_w < 760.0;
+
         let mut header = div()
+            .flex_shrink_0()
             .flex()
             .flex_row()
             .items_center()
             .justify_between()
-            .px(px(16.0))
-            .py(px(10.0))
+            .gap(px(8.0))
+            .px(px(14.0))
+            .py(px(8.0))
             .border_b_1()
             .border_color(rgb(COLOR_BORDER))
             .child(
                 div()
-                    .text_size(px(14.0))
+                    .text_size(px(13.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(COLOR_TEXT))
                     .child(if self.show_device_tree {
-                        "Device Info"
+                        lang.device_info()
                     } else {
                         "ChipGenie"
                     }),
@@ -388,7 +907,7 @@ impl ChipGenieView {
         if !self.show_device_tree {
             header = header.child(self.render_button(
                 "pick-device-btn",
-                "Select USB Device",
+                lang.select_usb_device(),
                 |this, window, cx| {
                     if let Some(cb) = this.on_pick_device.take() {
                         cb(this, window, cx);
@@ -401,25 +920,29 @@ impl ChipGenieView {
 
         let mut body = div()
             .id("device-info-scroll")
+            .track_scroll(&self.info_scroll_handle)
             .flex_1()
+            .min_h(px(0.0))
+            .min_w(px(0.0))
+            .h_full()
             .flex()
             .flex_col()
             .overflow_y_scroll()
-            .p(px(16.0))
-            .gap(px(6.0));
+            .p(px(12.0))
+            .gap(px(10.0));
 
         if let Some(ref notice) = self.notice {
             body = body.child(
                 div()
                     .w_full()
+                    .min_w(px(0.0))
                     .px(px(12.0))
                     .py(px(8.0))
-                    .mb(px(6.0))
                     .rounded(px(4.0))
                     .border_1()
                     .border_color(rgb(COLOR_WARNING))
                     .bg(rgb(COLOR_ROW))
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .text_color(rgb(COLOR_WARNING))
                     .child(SharedString::from(notice.clone())),
             );
@@ -428,13 +951,13 @@ impl ChipGenieView {
         match &self.status {
             ProbeStatus::Idle => {
                 let prompt = if self.show_device_tree {
-                    "Select a USB device from the list."
+                    lang.prompt_select_tree()
                 } else {
-                    "Select a USB device to inspect."
+                    lang.prompt_select_web()
                 };
                 body = body.child(
                     div()
-                        .text_size(px(14.0))
+                        .text_size(px(13.0))
                         .text_color(rgb(COLOR_TEXT))
                         .child(prompt),
                 );
@@ -442,16 +965,17 @@ impl ChipGenieView {
             ProbeStatus::Probing(label) => {
                 body = body.child(
                     div()
-                        .text_size(px(14.0))
+                        .text_size(px(13.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(COLOR_LABEL))
-                        .child(SharedString::from(format!("Probing {label}..."))),
+                        .child(SharedString::from(lang.probing(label))),
                 );
             }
             ProbeStatus::Error(err) => {
                 body = body.child(
                     div()
                         .w_full()
+                        .min_w(px(0.0))
                         .px(px(12.0))
                         .py(px(10.0))
                         .rounded(px(4.0))
@@ -464,84 +988,203 @@ impl ChipGenieView {
                 );
             }
             ProbeStatus::Ready(report) => {
-                let rows = build_report_rows(report);
-                for row in rows {
-                    let value_color = match row.tone {
-                        InfoTone::Normal => COLOR_TEXT,
-                        InfoTone::Highlight => COLOR_ACCENT_MSC,
-                        InfoTone::Warning => COLOR_WARNING,
-                        InfoTone::Error => COLOR_ERROR,
-                    };
-                    body = body.child(
+                let sections = build_report_sections(report, lang);
+                for section in sections {
+                    let mut card = div()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .rounded(px(6.0))
+                        .bg(rgb(COLOR_PANEL))
+                        .border_1()
+                        .border_color(rgb(COLOR_BORDER))
+                        .overflow_hidden();
+
+                    card = card.child(
                         div()
                             .w_full()
-                            .flex()
-                            .flex_row()
-                            .items_start()
                             .px(px(12.0))
-                            .py(px(7.0))
-                            .rounded(px(4.0))
+                            .py(px(6.0))
                             .bg(rgb(COLOR_ROW))
-                            .border_1()
+                            .border_b_1()
                             .border_color(rgb(COLOR_BORDER))
-                            .gap(px(12.0))
-                            .child(
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(COLOR_LABEL))
+                            .child(SharedString::from(section.title)),
+                    );
+
+                    for (idx, row) in section.rows.into_iter().enumerate() {
+                        let value_color = match row.tone {
+                            InfoTone::Normal => COLOR_TEXT,
+                            InfoTone::Highlight => COLOR_ACCENT_MSC,
+                            InfoTone::Warning => COLOR_WARNING,
+                            InfoTone::Error => COLOR_ERROR,
+                        };
+                        let mut row_el = div()
+                            .w_full()
+                            .min_w(px(0.0))
+                            .flex()
+                            .px(px(12.0))
+                            .py(px(6.0))
+                            .gap(px(if compact { 2.0 } else { 12.0 }));
+                        if idx > 0 {
+                            row_el = row_el.border_t_1().border_color(rgb(COLOR_BORDER));
+                        }
+                        if compact {
+                            row_el = row_el.flex_col().child(
                                 div()
-                                    .w(px(210.0))
-                                    .flex_shrink_0()
-                                    .text_size(px(13.0))
+                                    .w_full()
+                                    .text_size(px(11.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(COLOR_LABEL))
                                     .child(SharedString::from(row.label)),
-                            )
-                            .child(
+                            );
+                        } else {
+                            row_el = row_el.flex_row().items_start().child(
                                 div()
-                                    .flex_1()
-                                    .text_size(px(13.0))
-                                    .text_color(rgb(value_color))
-                                    .child(SharedString::from(row.value)),
-                            ),
-                    );
+                                    .w(px(190.0))
+                                    .flex_shrink_0()
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(COLOR_LABEL))
+                                    .child(SharedString::from(row.label)),
+                            );
+                        }
+                        row_el = row_el.child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .text_size(px(12.0))
+                                .text_color(rgb(value_color))
+                                .child(SharedString::from(row.value)),
+                        );
+                        card = card.child(row_el);
+                    }
+
+                    body = body.child(card);
                 }
             }
         }
 
-        div()
+        let mut scroll_area = div()
             .flex_1()
+            .min_h(px(0.0))
+            .min_w(px(0.0))
+            .w_full()
+            .flex()
+            .flex_row()
+            .overflow_hidden()
+            .child(body);
+
+        if let Some(scrollbar) = self.render_info_scrollbar(cx) {
+            scroll_area = scroll_area.child(scrollbar);
+        }
+
+        let mut pane = div()
+            .flex_1()
+            .min_w(px(0.0))
             .h_full()
+            .min_h(px(0.0))
+            .overflow_hidden()
             .flex()
             .flex_col()
             .bg(rgb(COLOR_BG))
             .child(header)
-            .child(body)
+            .child(scroll_area);
+
+        if !self.show_device_tree {
+            pane = pane.child(self.render_footer(cx));
+        }
+
+        pane
     }
 }
 
 impl Render for ChipGenieView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let viewport_w = f32::from(window.viewport_size().width);
+        let effective_tree_w = clamp_tree_width(self.tree_width, viewport_w);
+
         let mut root = div()
+            .id("chipgenie-root")
             .size_full()
+            .min_h(px(0.0))
+            .min_w(px(0.0))
+            .overflow_hidden()
             .flex()
             .flex_row()
             .bg(rgb(COLOR_BG))
-            .text_color(rgb(COLOR_TEXT));
+            .text_color(rgb(COLOR_TEXT))
+            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
+                if let Some(drag) = this.resizing_tree {
+                    let vp_w = f32::from(window.viewport_size().width);
+                    let delta = f32::from(event.position.x) - drag.start_x;
+                    let next = clamp_tree_width(drag.start_width + delta, vp_w);
+                    if (next - this.tree_width).abs() > 0.5 {
+                        this.tree_width = next;
+                        cx.notify();
+                    }
+                } else if let Some(drag) = this.dragging_info_scroll {
+                    let usable = (drag.track_height - drag.thumb_height).max(1.0);
+                    let delta_y = f32::from(event.position.y) - drag.start_y;
+                    let next_offset = (drag.start_offset_y + (delta_y / usable) * drag.max_offset_y)
+                        .clamp(0.0, drag.max_offset_y);
+                    this.info_scroll_handle
+                        .set_offset(gpui::point(px(0.0), px(-next_offset)));
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _event: &MouseUpEvent, window, cx| {
+                    if this.resizing_tree.take().is_some() {
+                        let w = this.tree_width;
+                        if let Some(cb) = this.on_tree_width_change.take() {
+                            cb(w, this, window, cx);
+                            this.on_tree_width_change = Some(cb);
+                        }
+                        cx.notify();
+                    }
+                    if this.dragging_info_scroll.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _event: &MouseUpEvent, window, cx| {
+                    if this.resizing_tree.take().is_some() {
+                        let w = this.tree_width;
+                        if let Some(cb) = this.on_tree_width_change.take() {
+                            cb(w, this, window, cx);
+                            this.on_tree_width_change = Some(cb);
+                        }
+                        cx.notify();
+                    }
+                    if this.dragging_info_scroll.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            );
 
         if self.show_device_tree {
-            root = root.child(self.render_tree_pane(cx));
+            root = root
+                .child(self.render_tree_pane(effective_tree_w, cx))
+                .child(self.render_splitter(effective_tree_w, cx));
         }
 
-        root.child(self.render_info_pane(cx))
+        root.child(self.render_info_pane(viewport_w, cx))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chipgenie_core::FlashInfo;
 
-    #[test]
-    fn build_report_rows_includes_controller_nand_and_errors() {
-        let report = DeviceReport {
+    fn sample_report() -> DeviceReport {
+        DeviceReport {
             description: "USB Mass Storage Device(Test)".to_string(),
             device_type: "Mass Storage Device".to_string(),
             protocol_version: "2.10".to_string(),
@@ -588,23 +1231,63 @@ mod tests {
             vendor_family: Some("smi".to_string()),
             vendor_probe_error: None,
             scsi_error: Some("none".to_string()),
-        };
+        }
+    }
 
-        let rows = build_report_rows(&report);
-        assert!(rows
+    #[test]
+    fn splits_flash_fields_and_separates_categories() {
+        let sections = build_report_sections(&sample_report(), Language::En);
+        let titles: Vec<&str> = sections.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            vec!["Device", "SCSI Inquiry", "Controller", "Flash", "Diagnostics"]
+        );
+
+        let flash = &sections[3];
+        assert!(flash
+            .rows
             .iter()
-            .any(|r| r.label == "USB Device ID" && r.value == "VID = 18A5 PID = 0243"));
-        assert!(rows
+            .any(|r| r.label == "Flash Part Number" && r.value == "Micron MT29F256G08EBHAF"));
+        assert!(flash
+            .rows
             .iter()
-            .any(|r| r.label == "Controller Vendor" && r.value == "SMI"));
-        assert!(rows
+            .any(|r| r.label == "Flash ID" && r.value == "2CA40832A104"));
+        assert!(flash
+            .rows
+            .iter()
+            .any(|r| r.label == "Flash Configuration" && r.value == "1CE/Single Channel [TLC-16K]"));
+        assert!(flash
+            .rows
             .iter()
             .any(|r| r.label == "Flash Capacity" && r.value == "32GB"));
-        assert!(rows
+        // Capacity must not be duplicated inside Flash Configuration or any other flash line.
+        assert!(!flash
+            .rows
             .iter()
-            .any(|r| r.label == "Reported Capacity (SCSI)" && r.value == "29.80 GiB"));
-        assert!(rows
+            .filter(|r| r.label != "Flash Capacity")
+            .any(|r| r.value.contains("32GB")));
+    }
+
+    #[test]
+    fn renders_zh_cn_labels() {
+        let sections = build_report_sections(&sample_report(), Language::ZhCn);
+        assert_eq!(sections[0].title, "设备信息");
+        assert_eq!(sections[2].title, "主控信息");
+        assert_eq!(sections[3].title, "闪存信息");
+        assert!(sections[3]
+            .rows
             .iter()
-            .any(|r| r.label == "SCSI Error" && r.tone == InfoTone::Error));
+            .any(|r| r.label == "闪存型号" && r.value == "Micron MT29F256G08EBHAF"));
+        assert!(sections[3]
+            .rows
+            .iter()
+            .any(|r| r.label == "闪存容量" && r.value == "32GB"));
+    }
+
+    #[test]
+    fn clamps_tree_width_to_viewport() {
+        assert_eq!(clamp_tree_width(340.0, 980.0), 340.0);
+        assert_eq!(clamp_tree_width(100.0, 980.0), MIN_TREE_WIDTH);
+        assert_eq!(clamp_tree_width(600.0, 620.0), 334.0);
     }
 }
