@@ -259,91 +259,15 @@ pub fn parse_firstchip_flash_response(
     Ok((ids, ce_count, 1))
 }
 
-/// Execute the FirstChip probe sequence, preferring the read-only `F1 00 00 00 40 ... A0`
-/// command first so USB 3.0 controllers (FC3379/ZC3281) never receive USB 2.0-only
-/// `F1 01 ... A0`, `F1 00 ... B2`, or `F1 00 ... A1` commands that can leave them in a
-/// non-operational state.
-pub async fn probe_firstchip_with_speed<T: UsbTransport>(
+/// Execute the FirstChip probe sequence (USB 2.0 first, then USB 3.0).
+pub async fn probe_firstchip<T: UsbTransport>(
     bot: &mut Bot,
     transport: &mut T,
     ep_out: u8,
     ep_in: u8,
-    is_superspeed: bool,
 ) -> Result<FirstChipProbe, FirstChipError> {
-    let first_err = match bot
-        .command(
-            transport,
-            ep_out,
-            ep_in,
-            &FIRSTCHIP_CMD_U3_INFO,
-            None,
-            FIRSTCHIP_RESPONSE_LEN,
-        )
-        .await
-    {
-        Ok(resp) => {
-            if let Ok(info) = parse_firstchip_u3_info_response(&resp) {
-                return Ok(FirstChipProbe {
-                    info,
-                    flash_ids: Vec::new(),
-                    ce_count: 0,
-                    channel_factor: 1,
-                });
-            }
-            if let Ok(mut info) = parse_firstchip_info_response(&resp) {
-                if needs_subversion_query(&info.raw_tag) {
-                    if let Ok(sub_resp) = bot
-                        .command(
-                            transport,
-                            ep_out,
-                            ep_in,
-                            &FIRSTCHIP_CMD_SUBVERSION,
-                            None,
-                            FIRSTCHIP_RESPONSE_LEN,
-                        )
-                        .await
-                    {
-                        if let Some(&sub_byte) = sub_resp.first() {
-                            info.controller_part = refine_firstchip_model(
-                                &info.raw_tag,
-                                &info.controller_part,
-                                sub_byte,
-                            );
-                        }
-                    }
-                }
-                let flash_resp = bot
-                    .command(
-                        transport,
-                        ep_out,
-                        ep_in,
-                        &FIRSTCHIP_CMD_FLASH,
-                        None,
-                        FIRSTCHIP_RESPONSE_LEN,
-                    )
-                    .await?;
-                let (flash_ids, ce_count, channel_factor) =
-                    parse_firstchip_flash_response(&flash_resp)?;
-                return Ok(FirstChipProbe {
-                    info,
-                    flash_ids,
-                    ce_count,
-                    channel_factor,
-                });
-            }
-            None
-        }
-        Err(err) => Some(err),
-    };
-
-    if is_superspeed {
-        return Err(match first_err {
-            Some(err) => FirstChipError::Bot(err),
-            None => FirstChipError::InvalidSignature,
-        });
-    }
-
-    let info_resp = bot
+    let mut is_u3 = false;
+    let mut info = match bot
         .command(
             transport,
             ep_out,
@@ -352,10 +276,43 @@ pub async fn probe_firstchip_with_speed<T: UsbTransport>(
             None,
             FIRSTCHIP_RESPONSE_LEN,
         )
-        .await?;
-    let mut info = parse_firstchip_info_response(&info_resp)?;
+        .await
+    {
+        Ok(resp) => match parse_firstchip_info_response(&resp) {
+            Ok(parsed) => parsed,
+            Err(_) => {
+                let u3_resp = bot
+                    .command(
+                        transport,
+                        ep_out,
+                        ep_in,
+                        &FIRSTCHIP_CMD_U3_INFO,
+                        None,
+                        FIRSTCHIP_RESPONSE_LEN,
+                    )
+                    .await?;
+                is_u3 = true;
+                parse_firstchip_u3_info_response(&u3_resp)?
+            }
+        },
+        Err(first_err) => {
+            let u3_resp = bot
+                .command(
+                    transport,
+                    ep_out,
+                    ep_in,
+                    &FIRSTCHIP_CMD_U3_INFO,
+                    None,
+                    FIRSTCHIP_RESPONSE_LEN,
+                )
+                .await
+                .map_err(|_| FirstChipError::Bot(first_err))?;
+            is_u3 = true;
+            parse_firstchip_u3_info_response(&u3_resp)?
+        }
+    };
 
-    if needs_subversion_query(&info.raw_tag) {
+    if !is_u3 && needs_subversion_query(&info.raw_tag) {
         if let Ok(sub_resp) = bot
             .command(
                 transport,
@@ -374,7 +331,7 @@ pub async fn probe_firstchip_with_speed<T: UsbTransport>(
         }
     }
 
-    let flash_resp = bot
+    let (flash_ids, ce_count, channel_factor) = match bot
         .command(
             transport,
             ep_out,
@@ -383,8 +340,16 @@ pub async fn probe_firstchip_with_speed<T: UsbTransport>(
             None,
             FIRSTCHIP_RESPONSE_LEN,
         )
-        .await?;
-    let (flash_ids, ce_count, channel_factor) = parse_firstchip_flash_response(&flash_resp)?;
+        .await
+    {
+        Ok(flash_resp) => match parse_firstchip_flash_response(&flash_resp) {
+            Ok(parsed) => parsed,
+            Err(_) if is_u3 => (Vec::new(), 0, 1),
+            Err(err) => return Err(err),
+        },
+        Err(_) if is_u3 => (Vec::new(), 0, 1),
+        Err(err) => return Err(FirstChipError::Bot(err)),
+    };
 
     Ok(FirstChipProbe {
         info,
@@ -392,16 +357,6 @@ pub async fn probe_firstchip_with_speed<T: UsbTransport>(
         ce_count,
         channel_factor,
     })
-}
-
-/// Execute the FirstChip probe sequence without a USB speed hint.
-pub async fn probe_firstchip<T: UsbTransport>(
-    bot: &mut Bot,
-    transport: &mut T,
-    ep_out: u8,
-    ep_in: u8,
-) -> Result<FirstChipProbe, FirstChipError> {
-    probe_firstchip_with_speed(bot, transport, ep_out, ep_in, false).await
 }
 
 #[cfg(test)]
@@ -554,106 +509,5 @@ mod tests {
         assert_eq!(ids, vec![vec![0x98, 0xDE, 0x94, 0x93]]);
         assert_eq!(ce, 2);
         assert_eq!(ch, 1);
-    }
-
-    struct RecordingTransport {
-        responses: std::collections::VecDeque<Vec<u8>>,
-        cdbs: Vec<Vec<u8>>,
-    }
-
-    impl RecordingTransport {
-        fn new(responses: Vec<Vec<u8>>) -> Self {
-            Self {
-                responses: responses.into(),
-                cdbs: Vec::new(),
-            }
-        }
-    }
-
-    impl UsbTransport for RecordingTransport {
-        async fn control_in(
-            &mut self,
-            _request: crate::transport::ControlInRequest,
-        ) -> Result<Vec<u8>, crate::transport::TransportError> {
-            Err(crate::transport::TransportError::Unsupported("control".into()))
-        }
-
-        async fn bulk_out(
-            &mut self,
-            _endpoint: u8,
-            data: &[u8],
-        ) -> Result<(), crate::transport::TransportError> {
-            if data.len() == 31 && data[14] as usize <= 16 {
-                let len = data[14] as usize;
-                self.cdbs.push(data[15..15 + len].to_vec());
-            }
-            Ok(())
-        }
-
-        async fn bulk_in(
-            &mut self,
-            _endpoint: u8,
-            _len: usize,
-        ) -> Result<Vec<u8>, crate::transport::TransportError> {
-            self.responses
-                .pop_front()
-                .ok_or_else(|| crate::transport::TransportError::Io("empty".into()))
-        }
-    }
-
-    fn csw(tag: u32) -> Vec<u8> {
-        let mut out = Vec::with_capacity(13);
-        out.extend_from_slice(&crate::bot::CSW_SIGNATURE.to_le_bytes());
-        out.extend_from_slice(&tag.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
-        out.push(0);
-        out
-    }
-
-    fn block_on<F: std::future::Future>(future: F) -> F::Output {
-        let mut future = std::pin::pin!(future);
-        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-        match future.as_mut().poll(&mut cx) {
-            std::task::Poll::Ready(value) => value,
-            std::task::Poll::Pending => panic!("unexpected pending"),
-        }
-    }
-
-    #[test]
-    fn u3_probe_only_sends_read_only_u3_info_command() {
-        let mut transport = RecordingTransport::new(vec![u3_info_resp("FC3281B"), csw(1)]);
-        let mut bot = Bot::new();
-        let probe =
-            block_on(probe_firstchip_with_speed(&mut bot, &mut transport, 1, 0x82, true)).unwrap();
-        assert_eq!(probe.info.controller_part, "FC3379/ZC3281AB");
-        assert!(probe.flash_ids.is_empty());
-        assert_eq!(transport.cdbs, vec![FIRSTCHIP_CMD_U3_INFO.to_vec()]);
-    }
-
-    #[test]
-    fn u3_detected_on_usb2_port_skips_legacy_flash_and_info_commands() {
-        let mut transport = RecordingTransport::new(vec![u3_info_resp("FC3281"), csw(1)]);
-        let mut bot = Bot::new();
-        let probe =
-            block_on(probe_firstchip_with_speed(&mut bot, &mut transport, 1, 0x82, false)).unwrap();
-        assert_eq!(probe.info.controller_part, "FC3379/ZC3281AA");
-        assert_eq!(transport.cdbs, vec![FIRSTCHIP_CMD_U3_INFO.to_vec()]);
-    }
-
-    #[test]
-    fn superspeed_non_matching_response_does_not_fall_back_to_u2_commands() {
-        let mut transport =
-            RecordingTransport::new(vec![vec![0u8; FIRSTCHIP_RESPONSE_LEN], csw(1)]);
-        let mut bot = Bot::new();
-        let err = block_on(probe_firstchip_with_speed(
-            &mut bot,
-            &mut transport,
-            1,
-            0x82,
-            true,
-        ))
-        .unwrap_err();
-        assert_eq!(err, FirstChipError::InvalidSignature);
-        assert_eq!(transport.cdbs, vec![FIRSTCHIP_CMD_U3_INFO.to_vec()]);
     }
 }

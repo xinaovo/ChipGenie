@@ -10,7 +10,7 @@ use crate::bot::{
 };
 use crate::chipsbank::probe_chipsbank;
 use crate::database::Database;
-use crate::firstchip::probe_firstchip_with_speed;
+use crate::firstchip::probe_firstchip;
 use crate::icreate::probe_icreate;
 use crate::innostor::probe_innostor;
 use crate::is918::{probe_is918_asolid, probe_is918_bw, probe_is918m_ga};
@@ -380,7 +380,6 @@ pub async fn probe_device<T: UsbTransport>(
 async fn run_vendor_probe<T: UsbTransport>(
     family: VendorFamily,
     is918_variant: Option<Is918Variant>,
-    is_superspeed: bool,
     bot: &mut Bot,
     transport: &mut T,
     ep_out: u8,
@@ -555,25 +554,23 @@ async fn run_vendor_probe<T: UsbTransport>(
                 }
             })
             .map_err(|err| err.to_string()),
-        VendorFamily::FirstChip => {
-            probe_firstchip_with_speed(bot, transport, ep_out, ep_in, is_superspeed)
-                .await
-                .map(|probe| {
-                    let part = probe.info.controller_part.clone();
-                    VendorProbeResult {
-                        family: VendorFamily::FirstChip,
-                        controller_vendor: VendorFamily::FirstChip.controller_vendor().to_string(),
-                        controller_part: Some(part.clone()),
-                        controller_part_number: Some(part),
-                        chip_code: None,
-                        firmware: None,
-                        ce_count: probe.ce_count,
-                        channel_factor: probe.channel_factor,
-                        flash_ids: probe.flash_ids,
-                    }
-                })
-                .map_err(|err| err.to_string())
-        }
+        VendorFamily::FirstChip => probe_firstchip(bot, transport, ep_out, ep_in)
+            .await
+            .map(|probe| {
+                let part = probe.info.controller_part.clone();
+                VendorProbeResult {
+                    family: VendorFamily::FirstChip,
+                    controller_vendor: VendorFamily::FirstChip.controller_vendor().to_string(),
+                    controller_part: Some(part.clone()),
+                    controller_part_number: Some(part),
+                    chip_code: None,
+                    firmware: None,
+                    ce_count: probe.ce_count,
+                    channel_factor: probe.channel_factor,
+                    flash_ids: probe.flash_ids,
+                }
+            })
+            .map_err(|err| err.to_string()),
         VendorFamily::Is918 => {
             let res = match is918_variant {
                 Some(Is918Variant::Ga) => probe_is918m_ga(bot, transport, ep_out, ep_in).await,
@@ -761,23 +758,9 @@ pub async fn probe_device_with_options<T: UsbTransport>(
             Err(err) => scsi_errors.push(format!("READ CAPACITY: {err}")),
         }
         if selection != VendorProbeSelection::None && details.interface_class == 0x08 {
-            let is_superspeed = matches!(
-                details.speed,
-                Some(UsbSpeed::SuperSpeed | UsbSpeed::SuperSpeedPlus)
-            );
             match selection {
                 VendorProbeSelection::Family(family) => {
-                    match run_vendor_probe(
-                        family,
-                        None,
-                        is_superspeed,
-                        &mut bot,
-                        transport,
-                        ep_out,
-                        ep_in,
-                    )
-                    .await
-                    {
+                    match run_vendor_probe(family, None, &mut bot, transport, ep_out, ep_in).await {
                         Ok(result) => vendor_result = Some(result),
                         Err(err) => vendor_probe_error = Some(err),
                     }
@@ -801,7 +784,6 @@ pub async fn probe_device_with_options<T: UsbTransport>(
                             match run_vendor_probe(
                                 ext_family,
                                 is918_variant,
-                                is_superspeed,
                                 &mut bot,
                                 transport,
                                 ep_out,
@@ -821,16 +803,8 @@ pub async fn probe_device_with_options<T: UsbTransport>(
                         && !tried.contains(&db_family)
                     {
                         tried.push(db_family);
-                        match run_vendor_probe(
-                            db_family,
-                            None,
-                            is_superspeed,
-                            &mut bot,
-                            transport,
-                            ep_out,
-                            ep_in,
-                        )
-                        .await
+                        match run_vendor_probe(db_family, None, &mut bot, transport, ep_out, ep_in)
+                            .await
                         {
                             Ok(result) => vendor_result = Some(result),
                             Err(err) => {
@@ -853,7 +827,6 @@ pub async fn probe_device_with_options<T: UsbTransport>(
                             match run_vendor_probe(
                                 candidate,
                                 None,
-                                is_superspeed,
                                 &mut bot,
                                 transport,
                                 ep_out,
