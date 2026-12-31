@@ -88,6 +88,17 @@ pub enum InfoTone {
     Error,
 }
 
+fn format_speed_display(speed: &str) -> String {
+    match speed.trim() {
+        "Low Speed" => "Low Speed (1.5 Mbps)".to_string(),
+        "Full Speed" => "Full Speed (12 Mbps)".to_string(),
+        "High Speed" => "High Speed (480 Mbps)".to_string(),
+        "SuperSpeed" => "SuperSpeed (5 Gbps)".to_string(),
+        "SuperSpeedPlus" => "SuperSpeedPlus (10 Gbps)".to_string(),
+        other => other.to_string(),
+    }
+}
+
 fn push_non_empty(rows: &mut Vec<InfoRow>, label: &str, value: String, tone: InfoTone) {
     if !value.trim().is_empty() {
         rows.push(InfoRow {
@@ -171,7 +182,12 @@ pub fn build_report_sections(report: &DeviceReport, lang: Language) -> Vec<InfoS
         format!("USB {}", report.protocol_version),
         InfoTone::Normal,
     );
-    push_non_empty(&mut device_rows, lang.speed(), report.speed.clone(), InfoTone::Normal);
+    push_non_empty(
+        &mut device_rows,
+        lang.speed(),
+        format_speed_display(&report.speed),
+        InfoTone::Normal,
+    );
     if let Some(ma) = report.max_current_ma {
         push_non_empty(&mut device_rows, lang.max_current(), format!("{ma} mA"), InfoTone::Normal);
     }
@@ -1287,6 +1303,18 @@ mod tests {
         assert_eq!(
             titles,
             vec!["Device", "SCSI Inquiry", "Controller", "Flash", "Diagnostics"]
+        );
+
+        assert!(sections[0]
+            .rows
+            .iter()
+            .any(|r| r.label == "Speed" && r.value == "High Speed (480 Mbps)"));
+        assert_eq!(format_speed_display("Low Speed"), "Low Speed (1.5 Mbps)");
+        assert_eq!(format_speed_display("Full Speed"), "Full Speed (12 Mbps)");
+        assert_eq!(format_speed_display("SuperSpeed"), "SuperSpeed (5 Gbps)");
+        assert_eq!(
+            format_speed_display("SuperSpeedPlus"),
+            "SuperSpeedPlus (10 Gbps)"
         );
 
         let flash = &sections[3];
