@@ -633,10 +633,11 @@ pub fn probe_device_info(
     probe_device_info_detailed(target, db, probe_selection, usbfs_node).map_err(String::from)
 }
 
-/// Discover default database files (`chips.toml` base and `chipgenie.toml`
-/// overlay) across standard runtime search directories.
-pub fn discover_database_files() -> Vec<PathBuf> {
-    let mut dirs = vec![PathBuf::from("."), PathBuf::from("data")];
+fn candidate_db_dirs(config_dir: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(cfg) = config_dir {
+        dirs.push(cfg.to_path_buf());
+    }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             dirs.push(dir.to_path_buf());
@@ -644,18 +645,49 @@ pub fn discover_database_files() -> Vec<PathBuf> {
             dirs.push(dir.join("../../data"));
         }
     }
+    dirs.push(PathBuf::from("."));
+    dirs.push(PathBuf::from("data"));
+    dirs
+}
 
-    let find_first = |filename: &str| -> Option<PathBuf> {
-        dirs.iter()
-            .map(|dir| dir.join(filename))
-            .find(|path| path.is_file())
-    };
+/// Find the first readable, valid TOML database with the given filename across
+/// `config_dir`, executable directories, and the working directory.
+///
+/// Returns `Ok(Some((path, db)))` when a valid file is found, `Ok(None)` when
+/// no file exists, and `Err((path, msg))` when a file exists but fails to parse.
+pub fn discover_valid_database(
+    filename: &str,
+    config_dir: Option<&Path>,
+) -> Result<Option<(PathBuf, Database)>, (PathBuf, String)> {
+    let mut first_error: Option<(PathBuf, String)> = None;
+    for dir in candidate_db_dirs(config_dir) {
+        let path = dir.join(filename);
+        if !path.is_file() {
+            continue;
+        }
+        match Database::from_file(&path) {
+            Ok(db) => return Ok(Some((path, db))),
+            Err(err) => {
+                if first_error.is_none() {
+                    first_error = Some((path, err.to_string()));
+                }
+            }
+        }
+    }
+    match first_error {
+        Some(err) => Err(err),
+        None => Ok(None),
+    }
+}
 
+/// Discover default database files (`chips.toml` base and `chipgenie.toml`
+/// overlay) across standard runtime search directories.
+pub fn discover_database_files() -> Vec<PathBuf> {
     let mut found = Vec::new();
-    if let Some(base) = find_first("chips.toml") {
+    if let Ok(Some((base, _))) = discover_valid_database("chips.toml", None) {
         found.push(base);
     }
-    if let Some(overlay) = find_first("chipgenie.toml") {
+    if let Ok(Some((overlay, _))) = discover_valid_database("chipgenie.toml", None) {
         found.push(overlay);
     }
     found

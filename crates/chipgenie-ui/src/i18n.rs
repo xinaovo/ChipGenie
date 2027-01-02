@@ -86,13 +86,6 @@ impl Language {
         }
     }
 
-    pub const fn select_usb_device(self) -> &'static str {
-        match self {
-            Language::En => "Select USB Device",
-            Language::ZhCn => "选择 USB 设备",
-        }
-    }
-
     pub const fn no_usb_devices(self) -> &'static str {
         match self {
             Language::En => "No USB devices found",
@@ -104,13 +97,6 @@ impl Language {
         match self {
             Language::En => "Select a USB device from the list.",
             Language::ZhCn => "请从左侧列表选择一个 USB 设备。",
-        }
-    }
-
-    pub const fn prompt_select_web(self) -> &'static str {
-        match self {
-            Language::En => "Select a USB device to inspect.",
-            Language::ZhCn => "请选择一个 USB 设备进行检测。",
         }
     }
 
@@ -339,6 +325,80 @@ impl Language {
         match self {
             Language::En => "FirstChip USB 3.0 (FC3379/ZC3281) controllers may enter an unresponsive mode after vendor probing; unplug and replug the drive to use it normally.",
             Language::ZhCn => "一芯 USB 3.0（FC3379/ZC3281）主控在探测后可能进入无响应状态；如需继续正常使用，请拔出并重新插入 U 盘。",
+        }
+    }
+
+    pub const fn db_missing_title(self) -> &'static str {
+        match self {
+            Language::En => "ChipGenius Database Required",
+            Language::ZhCn => "需要导入 ChipGenius 数据库",
+        }
+    }
+
+    pub const fn db_missing_body(self) -> &'static str {
+        match self {
+            Language::En => "No valid converted ChipGenius database (chips.toml) was found. Drag and drop Chips.wdb here or select the file to convert it locally to UTF-8 TOML. ChipGenie does not distribute ChipGenius's database.",
+            Language::ZhCn => "未找到有效的已转换 ChipGenius 数据库（chips.toml）。请将 Chips.wdb 拖放到此处，或选择文件在本地转换为 UTF-8 TOML。ChipGenie 不分发 ChipGenius 数据库。",
+        }
+    }
+
+    pub const fn db_drop_hint(self) -> &'static str {
+        match self {
+            Language::En => "Drop Chips.wdb here",
+            Language::ZhCn => "将 Chips.wdb 拖放到此处",
+        }
+    }
+
+    pub const fn select_wdb(self) -> &'static str {
+        match self {
+            Language::En => "Select Chips.wdb...",
+            Language::ZhCn => "选择 Chips.wdb...",
+        }
+    }
+
+    pub const fn converting_wdb(self) -> &'static str {
+        match self {
+            Language::En => "Converting Chips.wdb...",
+            Language::ZhCn => "正在转换 Chips.wdb...",
+        }
+    }
+
+    pub const fn skip_for_now(self) -> &'static str {
+        match self {
+            Language::En => "Skip",
+            Language::ZhCn => "跳过",
+        }
+    }
+
+    pub const fn chipgenie_db_missing(self) -> &'static str {
+        match self {
+            Language::En => "ChipGenie database (chipgenie.toml) was not found.",
+            Language::ZhCn => "未找到 ChipGenie 数据库（chipgenie.toml）。",
+        }
+    }
+
+    pub fn chipgenie_db_invalid(self, err: &str) -> String {
+        match self {
+            Language::En => format!("ChipGenie database (chipgenie.toml) is invalid: {err}"),
+            Language::ZhCn => format!("ChipGenie 数据库（chipgenie.toml）无效：{err}"),
+        }
+    }
+
+    pub fn wdb_convert_failed(self, err: &str) -> String {
+        match self {
+            Language::En => format!("Failed to convert Chips.wdb: {err}"),
+            Language::ZhCn => format!("转换 Chips.wdb 失败：{err}"),
+        }
+    }
+
+    pub fn chips_db_converted(self, date: &str, usb: usize, flash: usize) -> String {
+        match self {
+            Language::En => {
+                format!("Converted Chips.wdb ({date}): {usb} USB entries, {flash} flash entries.")
+            }
+            Language::ZhCn => {
+                format!("已转换 Chips.wdb（{date}）：{usb} 条 USB 记录，{flash} 条闪存记录。")
+            }
         }
     }
 

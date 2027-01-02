@@ -16,15 +16,16 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chipgenie_core::{Database, VendorProbeSelection};
+use chipgenie_core::{convert_wdb_bytes, Database, VendorProbeSelection};
 use chipgenie_nusb::{
-    discover_database_files, inspect_device_descriptors, is_mass_storage, list_devices,
+    discover_valid_database, inspect_device_descriptors, is_mass_storage, list_devices,
     parse_usbfs_bus_addr, probe_device_info,
 };
-use chipgenie_ui::{ChipGenieView, ProbeStatus};
+use chipgenie_ui::{ChipGenieView, Language, ProbeStatus};
 use clap::Parser;
 use gpui::{
-    px, size, App, AppContext, Bounds, Context, QuitMode, Window, WindowBounds, WindowOptions,
+    px, size, App, AppContext, Bounds, Context, PathPromptOptions, QuitMode, Window, WindowBounds,
+    WindowOptions,
 };
 use nusb::DeviceInfo;
 
@@ -55,7 +56,10 @@ struct Args {
 type DeviceSignature = Vec<(String, u8, u16, u16)>;
 
 struct DesktopState {
+    chips_db: Option<Database>,
+    chipgenie_db: Option<Database>,
     db: Option<Arc<Database>>,
+    needs_chips_db: bool,
     db_notice: Option<String>,
     usbfs_node: Option<PathBuf>,
     devices: HashMap<String, DeviceInfo>,
@@ -79,68 +83,172 @@ fn device_signature(infos: &[DeviceInfo]) -> DeviceSignature {
     sig
 }
 
-fn load_database(explicit: &[PathBuf]) -> (Option<Arc<Database>>, Option<String>) {
+fn rebuild_merged_db(state: &mut DesktopState) {
+    let merged = match (&state.chips_db, &state.chipgenie_db) {
+        (Some(base), Some(overlay)) => Some(base.merge(overlay)),
+        (Some(base), None) => Some(base.clone()),
+        (None, Some(overlay)) => Some(overlay.clone()),
+        (None, None) => None,
+    };
+    state.db = merged.map(Arc::new);
+}
+
+struct StartupDatabases {
+    chips_db: Option<Database>,
+    chipgenie_db: Option<Database>,
+    merged: Option<Arc<Database>>,
+    needs_chips_db: bool,
+    notice: Option<String>,
+}
+
+fn load_startup_databases(explicit: &[PathBuf], lang: Language) -> StartupDatabases {
     if !explicit.is_empty() {
         return match Database::from_files(explicit) {
-            Ok(db) => (Some(Arc::new(db)), None),
-            Err(err) => (None, Some(format!("Failed to load database: {err}"))),
+            Ok(db) => StartupDatabases {
+                chips_db: None,
+                chipgenie_db: None,
+                merged: Some(Arc::new(db)),
+                needs_chips_db: false,
+                notice: None,
+            },
+            Err(err) => StartupDatabases {
+                chips_db: None,
+                chipgenie_db: None,
+                merged: None,
+                needs_chips_db: false,
+                notice: Some(format!("Failed to load database: {err}")),
+            },
         };
     }
 
-    let discovered = discover_database_files();
-    if !discovered.is_empty() {
-        let mut merged: Option<Database> = None;
-        let mut last_error: Option<String> = None;
-        for path in discovered {
-            match Database::from_file(&path) {
-                Ok(db) => {
-                    merged = Some(match merged {
-                        Some(base) => base.merge(&db),
-                        None => db,
-                    });
-                }
-                Err(err) => {
-                    last_error = Some(format!(
-                        "Failed to load database {}: {err}",
-                        path.display()
-                    ));
-                }
+    let cfg_dir = prefs::config_dir();
+    let mut warnings = Vec::new();
+
+    // 1. Check for a valid converted ChipGenius TOML database (`chips.toml`).
+    let chips_db = match discover_valid_database("chips.toml", cfg_dir.as_deref()) {
+        Ok(Some((_path, db))) => Some(db),
+        Ok(None) => None,
+        Err((_path, err)) => {
+            warnings.push(format!("chips.toml: {err}"));
+            None
+        }
+    };
+    let needs_chips_db = chips_db.is_none();
+
+    // 2. Check for ChipGenie's own database (`chipgenie.toml`, external or embedded).
+    let chipgenie_db = match discover_valid_database("chipgenie.toml", cfg_dir.as_deref()) {
+        Ok(Some((_path, db))) => Some(db),
+        Ok(None) => {
+            #[cfg(feature = "embedded-db")]
+            {
+                Some(Database::embedded())
+            }
+            #[cfg(not(feature = "embedded-db"))]
+            {
+                warnings.push(lang.chipgenie_db_missing().to_string());
+                None
             }
         }
-        if let Some(db) = merged {
-            return (Some(Arc::new(db)), last_error);
+        Err((_path, err)) => {
+            #[cfg(feature = "embedded-db")]
+            {
+                warnings.push(lang.chipgenie_db_invalid(&err));
+                Some(Database::embedded())
+            }
+            #[cfg(not(feature = "embedded-db"))]
+            {
+                warnings.push(lang.chipgenie_db_invalid(&err));
+                None
+            }
         }
-        #[cfg(feature = "embedded-db")]
-        {
-            let db = Arc::new(Database::embedded());
-            let notice = last_error.map(|err| format!("{err}; using embedded database"));
-            return (Some(db), notice);
-        }
-        #[cfg(not(feature = "embedded-db"))]
-        {
-            let notice = match last_error {
-                Some(err) => format!("{err}; no embedded database in this build"),
-                None => "No database loaded; place chips.toml / chipgenie.toml next to the app or pass --db <path>."
-                    .to_string(),
-            };
-            return (None, Some(notice));
-        }
-    }
+    };
 
-    #[cfg(feature = "embedded-db")]
-    {
-        (Some(Arc::new(Database::embedded())), None)
+    let merged = match (&chips_db, &chipgenie_db) {
+        (Some(base), Some(overlay)) => Some(Arc::new(base.merge(overlay))),
+        (Some(base), None) => Some(Arc::new(base.clone())),
+        (None, Some(overlay)) => Some(Arc::new(overlay.clone())),
+        (None, None) => None,
+    };
+
+    let notice = if warnings.is_empty() {
+        None
+    } else {
+        Some(warnings.join("\n"))
+    };
+    StartupDatabases {
+        chips_db,
+        chipgenie_db,
+        merged,
+        needs_chips_db,
+        notice,
     }
-    #[cfg(not(feature = "embedded-db"))]
-    {
-        (
-            None,
-            Some(
-                "No database loaded; place chips.toml / chipgenie.toml next to the app or pass --db <path>."
-                    .to_string(),
-            ),
-        )
-    }
+}
+
+fn convert_and_install_wdb(
+    source_path: PathBuf,
+    state: Rc<RefCell<DesktopState>>,
+    view: &mut ChipGenieView,
+    cx: &mut Context<ChipGenieView>,
+) {
+    let lang = view.language();
+    let target_path = match prefs::converted_chips_db_path() {
+        Some(path) => path,
+        None => {
+            view.set_db_setup_state(
+                true,
+                false,
+                Some(lang.wdb_convert_failed("could not determine config directory")),
+                cx,
+            );
+            return;
+        }
+    };
+
+    view.set_db_setup_state(true, true, None, cx);
+
+    let task = cx.background_executor().spawn(async move {
+        let bytes = std::fs::read(&source_path)
+            .map_err(|err| format!("failed to read {}: {err}", source_path.display()))?;
+        let converted = convert_wdb_bytes(&bytes).map_err(|err| err.to_string())?;
+        if let Some(parent) = target_path.parent() {
+            std::fs::create_dir_all(parent).map_err(|err| {
+                format!("failed to create directory {}: {err}", parent.display())
+            })?;
+        }
+        std::fs::write(&target_path, converted.toml.as_bytes()).map_err(|err| {
+            format!("failed to write {}: {err}", target_path.display())
+        })?;
+        let parsed = Database::from_toml_str(&converted.toml).map_err(|err| err.to_string())?;
+        Ok::<_, String>((parsed, converted.stats))
+    });
+
+    cx.spawn(async move |this, cx| {
+        let result = task.await;
+        let _ = this.update(cx, |view, cx| {
+            let lang = view.language();
+            match result {
+                Ok((db, stats)) => {
+                    let msg =
+                        lang.chips_db_converted(&stats.date, stats.usb_count, stats.flash_count);
+                    let mut st = state.borrow_mut();
+                    st.chips_db = Some(db);
+                    st.needs_chips_db = false;
+                    rebuild_merged_db(&mut st);
+                    let notice = match &st.chipgenie_db {
+                        Some(_) => Some(msg),
+                        None => Some(format!("{msg}\n{}", lang.chipgenie_db_missing())),
+                    };
+                    st.db_notice = notice.clone();
+                    view.set_db_setup_state(false, false, None, cx);
+                    view.set_notice(notice, cx);
+                }
+                Err(err) => {
+                    view.set_db_setup_state(true, false, Some(lang.wdb_convert_failed(&err)), cx);
+                }
+            }
+        });
+    })
+    .detach();
 }
 
 fn apply_device_list(
@@ -272,10 +380,13 @@ fn main() {
     let initial_lang = initial_prefs.effective_language();
     let initial_win_size = size(px(initial_prefs.window_width), px(initial_prefs.window_height));
 
-    let (db, db_notice) = load_database(&args.db);
+    let startup_dbs = load_startup_databases(&args.db, initial_lang);
     let state = Rc::new(RefCell::new(DesktopState {
-        db,
-        db_notice,
+        chips_db: startup_dbs.chips_db,
+        chipgenie_db: startup_dbs.chipgenie_db,
+        db: startup_dbs.merged,
+        needs_chips_db: startup_dbs.needs_chips_db,
+        db_notice: startup_dbs.notice,
         usbfs_node,
         devices: HashMap::new(),
         last_signature: Vec::new(),
@@ -298,7 +409,7 @@ fn main() {
                 },
                 move |window, cx| {
                     let entity = cx.new(|_| {
-                        let mut view = ChipGenieView::new(true);
+                        let mut view = ChipGenieView::new();
                         let st = state_for_window.borrow();
                         view.set_version(env!("CARGO_PKG_VERSION"));
                         view.set_initial_language(initial_lang);
@@ -314,8 +425,42 @@ fn main() {
                     let state_for_width = Rc::clone(&state_for_window);
                     let state_for_bounds = Rc::clone(&state_for_window);
                     let state_for_poll = Rc::clone(&state_for_window);
+                    let state_for_drop = Rc::clone(&state_for_window);
+                    let state_for_select_wdb = Rc::clone(&state_for_window);
+                    let state_for_skip_wdb = Rc::clone(&state_for_window);
 
                     entity.update(cx, |view, cx| {
+                        let initial_missing = state_for_window.borrow().needs_chips_db;
+                        if initial_missing {
+                            view.set_db_setup_state(true, false, None, cx);
+                        }
+                        view.set_on_drop_wdb(Box::new(move |path, view, _window, cx| {
+                            convert_and_install_wdb(path, Rc::clone(&state_for_drop), view, cx);
+                        }));
+                        view.set_on_select_wdb(Box::new(move |_view, _window, cx| {
+                            let state = Rc::clone(&state_for_select_wdb);
+                            let rx = cx.prompt_for_paths(PathPromptOptions {
+                                files: true,
+                                directories: false,
+                                multiple: false,
+                                prompt: Some("Select Chips.wdb".into()),
+                            });
+                            cx.spawn(async move |this, cx| {
+                                let Ok(Ok(Some(paths))) = rx.await else {
+                                    return;
+                                };
+                                let Some(path) = paths.into_iter().next() else {
+                                    return;
+                                };
+                                let _ = this.update(cx, |view, cx| {
+                                    convert_and_install_wdb(path, state, view, cx);
+                                });
+                            })
+                            .detach();
+                        }));
+                        view.set_on_skip_wdb(Box::new(move |_view, _window, _cx| {
+                            state_for_skip_wdb.borrow_mut().needs_chips_db = false;
+                        }));
                         view.set_on_select(Box::new(move |node_id, view, window, cx| {
                             probe_selected(
                                 node_id,

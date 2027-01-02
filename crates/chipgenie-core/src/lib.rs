@@ -1,9 +1,9 @@
 #![forbid(unsafe_code)]
 //! Transport-agnostic core for ChipGenie.
 //!
-//! All protocol framing, UTF-8 TOML database parsing and PyMeta compile-time
-//! embedding, device probing, result types, and human/JSON rendering live here
-//! so that a future WebUSB backend only needs to implement [`UsbTransport`].
+//! All protocol framing, UTF-8 TOML database parsing, `Chips.wdb` conversion,
+//! PyMeta compile-time embedding of `data/chipgenie.toml`, device probing,
+//! result types, and human/JSON rendering live here.
 
 pub mod alcor;
 pub mod bot;
@@ -25,6 +25,7 @@ pub mod smi;
 pub mod sss;
 pub mod transport;
 pub mod vendor;
+pub mod wdb;
 
 pub use alcor::{
     alcor_chip_part, alcor_flash_vendor, flash_id_hex, parse_alcor_firmware_response,
@@ -100,3 +101,7 @@ pub use sss::{
 };
 pub use transport::{ControlInRequest, ControlType, Recipient, TransportError, UsbTransport};
 pub use vendor::{VendorFamily, VendorProbeResult};
+pub use wdb::{
+    convert_wdb_bytes, convert_wdb_to_database, convert_wdb_to_toml, WdbConversion,
+    WdbConversionStats, WdbError,
+};

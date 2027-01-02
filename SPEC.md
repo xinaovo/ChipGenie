@@ -50,9 +50,10 @@ ChipGenie/
   crates/
     chipgenie-core/
       Cargo.toml
-      build.rs               # rerun-if-changed for data/chips.toml
+      build.rs               # rerun-if-changed for data/chipgenie.toml
       src/lib.rs             # public API + modules
-      src/database.rs        # runtime TOML parser + PyMeta compile-time embedding
+      src/database.rs        # runtime TOML parser + PyMeta embedding of data/chipgenie.toml
+      src/wdb.rs             # built-in Chips.wdb -> UTF-8 TOML converter (encoding_rs::GBK)
     chipgenie-nusb/
       Cargo.toml
       src/lib.rs             # shared nusb transport, enumeration, driver guard
@@ -61,29 +62,23 @@ ChipGenie/
       src/main.rs            # binary name: chipgenie
     chipgenie-ui/
       Cargo.toml
-      src/lib.rs             # shared high-contrast GPUI view
+      src/lib.rs             # high-contrast GPUI desktop view
     chipgenie-desktop/
       Cargo.toml
       src/main.rs            # binary name: chipgenie-desktop
       src/tree.rs            # USB bus/hub/port tree builder
-    chipgenie-web/
-      Cargo.toml
-      src/lib.rs             # WASM entrypoint (reuses chipgenie-ui without tree)
-      src/webusb.rs          # WebUSB UsbTransport + database fetch
-  packaging/                 # Linux AppImage, macOS .app, Windows, Web scripts
-  data/chips.toml            # UTF-8 runtime database (converted at compile time)
+  packaging/                 # Linux AppImage, macOS .app, Windows scripts
+  data/chipgenie.toml        # ChipGenie's own UTF-8 overlay (embedded at compile time)
   scripts/
-    convert_wdb_to_toml.py   # offline legacy Chips.wdb -> UTF-8 TOML converter
+    convert_wdb_to_toml.py   # optional offline Chips.wdb -> UTF-8 TOML converter
 ```
 
-Runtime data is UTF-8 only: `chipgenie-core` parses UTF-8 TOML for external
-`--db` files and contains no WDB parser, GBK decoder, or GBK table. The built-in
-fallback database is converted from `data/chips.toml` into static safe-Rust
-data structures at compile time with the `pymeta` macro (Python `tomllib`
-validates and generates the structs; invalid rows fail the build). Building
-therefore requires CPython >= 3.12 and its development headers/library. The
-offline converter is the only place that touches the legacy encrypted/GBK source
-format; it always writes UTF-8.
+ChipGenie does **not** distribute or embed ChipGenius's `Chips.wdb` or any TOML
+derived from it (`chips.toml`). Only ChipGenie's own `data/chipgenie.toml` is
+converted into static safe-Rust data structures at compile time with the
+`pymeta` macro (requiring CPython >= 3.12 and its development headers when
+`embedded-db` is enabled). Users provide their own `Chips.wdb`, which
+`chipgenie-core::wdb` converts locally to UTF-8 TOML (`format_version = 1`).
 
 ## CLI surface
 
@@ -454,10 +449,11 @@ by `--device vid:pid` before opening.
   MLC-16K, capacity 8GB).
 - Keep code idiomatic, documented, and strictly safe Rust.
 
-## Update: TOML database replacement
+## Update: Built-in WDB converter and web removal
 
-The runtime database format is UTF-8 TOML (`data/chips.toml`), as described in
-`README.md`. The legacy `Chips.wdb` reader and in-crate GBK decoder have been
-removed from `chipgenie-core`; only `scripts/convert_wdb_to_toml.py` handles
-legacy source files offline and converts them to UTF-8 TOML. The CLI resolves
-TOML files by default and embeds `data/chips.toml` as a fallback.
+ChipGenie now includes a pure-Rust `Chips.wdb` -> UTF-8 TOML converter in
+`chipgenie-core::wdb` (using `encoding_rs::GBK`), exposed via the desktop
+startup drag-and-drop / file-picker prompt and `chipgenie convert-wdb`. No
+ChipGenius database rows (`Chips.wdb` / `chips.toml`) are embedded or packaged;
+only ChipGenie's own `data/chipgenie.toml` is embedded when `embedded-db` is
+enabled. The `chipgenie-web` crate and web packaging have been removed.

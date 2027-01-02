@@ -3,7 +3,7 @@ name = "chipgenie-ui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Shared GPUI interface for ChipGenie desktop and web"
+description = "GPUI interface components for ChipGenie desktop"
 
 [lints]
 workspace = true

@@ -1,16 +1,17 @@
 #![forbid(unsafe_code)]
-//! Shared high-contrast GPUI view for ChipGenie desktop and web.
+//! High-contrast GPUI view for ChipGenie desktop.
 //!
-//! Desktop mode displays a resizable left USB device tree pane and a right
-//! categorized device info pane. Web mode omits the USB device tree pane and
-//! provides a single button to select a USB device through WebUSB.
+//! Displays a resizable left USB device tree pane and a right categorized
+//! device info pane.
 
 pub mod i18n;
 
+use std::path::PathBuf;
+
 use chipgenie_core::{DeviceReport, FlashInfo};
 use gpui::{
-    div, prelude::*, px, rgb, Context, Div, FontWeight, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ScrollHandle, SharedString, Stateful, Window,
+    div, prelude::*, px, rgb, Context, Div, ExternalPaths, FontWeight, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollHandle, SharedString, Stateful, Window,
 };
 
 pub use i18n::Language;
@@ -337,6 +338,8 @@ pub type BoolCallback =
     Box<dyn Fn(bool, &mut ChipGenieView, &mut Window, &mut Context<ChipGenieView>)>;
 pub type FloatCallback =
     Box<dyn Fn(f32, &mut ChipGenieView, &mut Window, &mut Context<ChipGenieView>)>;
+pub type PathCallback =
+    Box<dyn Fn(PathBuf, &mut ChipGenieView, &mut Window, &mut Context<ChipGenieView>)>;
 
 /// Clamp the tree pane width against the configured bounds and viewport size.
 pub fn clamp_tree_width(width: f32, viewport_width: f32) -> f32 {
@@ -363,9 +366,8 @@ struct DragScrollbar {
     thumb_height: f32,
 }
 
-/// Shared ChipGenie GPUI view used by both desktop and web frontends.
+/// ChipGenie GPUI view for the desktop frontend.
 pub struct ChipGenieView {
-    show_device_tree: bool,
     version: String,
     language: Language,
     lang_menu_open: bool,
@@ -381,20 +383,29 @@ pub struct ChipGenieView {
     selected_id: Option<String>,
     status: ProbeStatus,
     notice: Option<String>,
+    needs_chips_db: bool,
+    db_setup_busy: bool,
+    db_setup_error: Option<String>,
     on_select: Option<SelectCallback>,
     on_refresh: Option<ActionCallback>,
-    on_pick_device: Option<ActionCallback>,
     on_language_change: Option<LanguageCallback>,
     on_auto_refresh_change: Option<BoolCallback>,
     on_tree_width_change: Option<FloatCallback>,
+    on_select_wdb: Option<ActionCallback>,
+    on_drop_wdb: Option<PathCallback>,
+    on_skip_wdb: Option<ActionCallback>,
+}
+
+impl Default for ChipGenieView {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl ChipGenieView {
-    /// Create a new view. Set `show_device_tree` to `true` on desktop and
-    /// `false` on web.
-    pub fn new(show_device_tree: bool) -> Self {
+    /// Create a new desktop view.
+    pub fn new() -> Self {
         Self {
-            show_device_tree,
             version: env!("CARGO_PKG_VERSION").to_string(),
             language: Language::En,
             lang_menu_open: false,
@@ -410,12 +421,17 @@ impl ChipGenieView {
             selected_id: None,
             status: ProbeStatus::Idle,
             notice: None,
+            needs_chips_db: false,
+            db_setup_busy: false,
+            db_setup_error: None,
             on_select: None,
             on_refresh: None,
-            on_pick_device: None,
             on_language_change: None,
             on_auto_refresh_change: None,
             on_tree_width_change: None,
+            on_select_wdb: None,
+            on_drop_wdb: None,
+            on_skip_wdb: None,
         }
     }
 
@@ -455,10 +471,6 @@ impl ChipGenieView {
         self.on_refresh = Some(callback);
     }
 
-    pub fn set_on_pick_device(&mut self, callback: ActionCallback) {
-        self.on_pick_device = Some(callback);
-    }
-
     pub fn set_on_language_change(&mut self, callback: LanguageCallback) {
         self.on_language_change = Some(callback);
     }
@@ -469,6 +481,36 @@ impl ChipGenieView {
 
     pub fn set_on_tree_width_change(&mut self, callback: FloatCallback) {
         self.on_tree_width_change = Some(callback);
+    }
+
+    pub fn set_on_select_wdb(&mut self, callback: ActionCallback) {
+        self.on_select_wdb = Some(callback);
+    }
+
+    pub fn set_on_drop_wdb(&mut self, callback: PathCallback) {
+        self.on_drop_wdb = Some(callback);
+    }
+
+    pub fn set_on_skip_wdb(&mut self, callback: ActionCallback) {
+        self.on_skip_wdb = Some(callback);
+    }
+
+    pub fn needs_chips_db(&self) -> bool {
+        self.needs_chips_db
+    }
+
+    pub fn set_db_setup_state(
+        &mut self,
+        needs_chips_db: bool,
+        busy: bool,
+        error: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.needs_chips_db = needs_chips_db;
+        self.db_setup_busy = busy;
+        self.db_setup_error = error;
+        self.needs_scrollbar_refresh = true;
+        cx.notify();
     }
 
     pub fn set_nodes(&mut self, nodes: Vec<UsbTreeNode>, cx: &mut Context<Self>) {
@@ -920,7 +962,7 @@ impl ChipGenieView {
         let lang = self.language;
         let compact = viewport_w > 0.0 && viewport_w < 760.0;
 
-        let mut header = div()
+        let header = div()
             .flex_shrink_0()
             .flex()
             .flex_row()
@@ -936,26 +978,8 @@ impl ChipGenieView {
                     .text_size(px(13.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(COLOR_TEXT))
-                    .child(if self.show_device_tree {
-                        lang.device_info()
-                    } else {
-                        "ChipGenie"
-                    }),
+                    .child(lang.device_info()),
             );
-
-        if !self.show_device_tree {
-            header = header.child(self.render_button(
-                "pick-device-btn",
-                lang.select_usb_device(),
-                |this, window, cx| {
-                    if let Some(cb) = this.on_pick_device.take() {
-                        cb(this, window, cx);
-                        this.on_pick_device = Some(cb);
-                    }
-                },
-                cx,
-            ));
-        }
 
         let mut content = div()
             .w_full()
@@ -984,19 +1008,18 @@ impl ChipGenieView {
             );
         }
 
+        if self.needs_chips_db {
+            content = content.child(self.render_db_setup_card(cx));
+        }
+
         match &self.status {
             ProbeStatus::Idle => {
-                let prompt = if self.show_device_tree {
-                    lang.prompt_select_tree()
-                } else {
-                    lang.prompt_select_web()
-                };
                 content = content.child(
                     div()
                         .flex_shrink_0()
                         .text_size(px(13.0))
                         .text_color(rgb(COLOR_TEXT))
-                        .child(prompt),
+                        .child(lang.prompt_select_tree()),
                 );
             }
             ProbeStatus::Probing(label) => {
@@ -1137,7 +1160,7 @@ impl ChipGenieView {
             scroll_area = scroll_area.child(scrollbar);
         }
 
-        let mut pane = div()
+        div()
             .flex_1()
             .min_w(px(0.0))
             .h_full()
@@ -1147,13 +1170,134 @@ impl ChipGenieView {
             .flex_col()
             .bg(rgb(COLOR_BG))
             .child(header)
-            .child(scroll_area);
+            .child(scroll_area)
+    }
 
-        if !self.show_device_tree {
-            pane = pane.child(self.render_footer(cx));
+    fn render_db_setup_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let lang = self.language;
+        let busy = self.db_setup_busy;
+
+        let mut card = div()
+            .id("wdb-setup-card")
+            .w_full()
+            .min_w(px(0.0))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .p(px(14.0))
+            .rounded(px(6.0))
+            .bg(rgb(COLOR_PANEL))
+            .border_1()
+            .border_color(rgb(COLOR_LABEL))
+            .child(
+                div()
+                    .text_size(px(14.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(COLOR_LABEL))
+                    .child(lang.db_missing_title()),
+            )
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(rgb(COLOR_TEXT))
+                    .child(lang.db_missing_body()),
+            )
+            .child(
+                div()
+                    .id("wdb-drop-zone")
+                    .w_full()
+                    .py(px(22.0))
+                    .px(px(14.0))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(10.0))
+                    .rounded(px(6.0))
+                    .bg(rgb(COLOR_ROW))
+                    .border_2()
+                    .border_dashed()
+                    .border_color(rgb(COLOR_LABEL))
+                    .drag_over::<ExternalPaths>(|style, _, _, _| {
+                        style.bg(rgb(COLOR_ROW_HOVER)).border_color(rgb(COLOR_ACCENT_MSC))
+                    })
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(COLOR_TEXT))
+                            .child(if busy {
+                                lang.converting_wdb()
+                            } else {
+                                lang.db_drop_hint()
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(self.render_button(
+                                "select-wdb-btn",
+                                lang.select_wdb(),
+                                |this, window, cx| {
+                                    if !this.db_setup_busy {
+                                        if let Some(cb) = this.on_select_wdb.take() {
+                                            cb(this, window, cx);
+                                            this.on_select_wdb = Some(cb);
+                                        }
+                                    }
+                                },
+                                cx,
+                            ))
+                            .child(
+                                div()
+                                    .id("skip-wdb-btn")
+                                    .flex_shrink_0()
+                                    .px(px(10.0))
+                                    .py(px(5.0))
+                                    .rounded(px(4.0))
+                                    .bg(rgb(COLOR_PANEL))
+                                    .border_1()
+                                    .border_color(rgb(COLOR_BORDER))
+                                    .hover(|style| style.bg(rgb(COLOR_ROW_HOVER)))
+                                    .cursor_pointer()
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(COLOR_TEXT))
+                                    .child(lang.skip_for_now())
+                                    .on_click(cx.listener(|this, _event, window, cx| {
+                                        this.needs_chips_db = false;
+                                        this.db_setup_error = None;
+                                        if let Some(cb) = this.on_skip_wdb.take() {
+                                            cb(this, window, cx);
+                                            this.on_skip_wdb = Some(cb);
+                                        }
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            );
+
+        if let Some(ref err) = self.db_setup_error {
+            card = card.child(
+                div()
+                    .w_full()
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(rgb(COLOR_ERROR))
+                    .bg(rgb(COLOR_ROW))
+                    .text_size(px(12.0))
+                    .text_color(rgb(COLOR_ERROR))
+                    .child(SharedString::from(err.clone())),
+            );
         }
 
-        pane
+        card
     }
 }
 
@@ -1177,7 +1321,7 @@ impl Render for ChipGenieView {
         }
         let effective_tree_w = clamp_tree_width(self.tree_width, viewport_w);
 
-        let mut root = div()
+        let root = div()
             .id("chipgenie-root")
             .size_full()
             .min_h(px(0.0))
@@ -1187,6 +1331,14 @@ impl Render for ChipGenieView {
             .flex_row()
             .bg(rgb(COLOR_BG))
             .text_color(rgb(COLOR_TEXT))
+            .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                if let Some(path) = paths.paths().first().cloned() {
+                    if let Some(cb) = this.on_drop_wdb.take() {
+                        cb(path, this, window, cx);
+                        this.on_drop_wdb = Some(cb);
+                    }
+                }
+            }))
             .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
                 if let Some(drag) = this.resizing_tree {
                     let vp_w = f32::from(window.viewport_size().width);
@@ -1239,13 +1391,9 @@ impl Render for ChipGenieView {
                 }),
             );
 
-        if self.show_device_tree {
-            root = root
-                .child(self.render_tree_pane(effective_tree_w, cx))
-                .child(self.render_splitter(effective_tree_w, cx));
-        }
-
-        root.child(self.render_info_pane(viewport_w, cx))
+        root.child(self.render_tree_pane(effective_tree_w, cx))
+            .child(self.render_splitter(effective_tree_w, cx))
+            .child(self.render_info_pane(viewport_w, cx))
     }
 }
 

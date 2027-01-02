@@ -1714,10 +1714,20 @@ parts = [{ ce = 1, part = "29F64G08CBAAA" }]
         assert!(report.vendor_probe_error.is_none());
     }
 
-    #[cfg(feature = "embedded-db")]
     #[test]
     fn sm3267ae_auto_detects_from_extended_inquiry_and_matches_reference_report() {
-        let db = Database::embedded();
+        let db = crate::database::parse_toml_database(
+            r#"
+format_version = 1
+date = "2020-01-01"
+[[flash]]
+flash_id = "98D7A032"
+kind = "SLC"
+page_size = "8K"
+parts = [{ ce = 4, part = "TH58TEG7H2HBASC" }]
+"#,
+        )
+        .unwrap();
         let mut details = sample_details();
         details.vendor_id = 0x090C;
         details.product_id = 0x1000;
@@ -1786,10 +1796,20 @@ parts = [{ ce = 1, part = "29F64G08CBAAA" }]
         assert!(!text.contains("Tools on web:"));
     }
 
-    #[cfg(feature = "embedded-db")]
     #[test]
     fn sm3265ab_auto_detects_smi_from_extended_inquiry_and_reports_nand_capacity() {
-        let db = Database::embedded();
+        let db = crate::database::parse_toml_database(
+            r#"
+format_version = 1
+date = "2020-01-01"
+[[flash]]
+flash_id = "2CA40832"
+kind = "TLC"
+page_size = "16K"
+parts = [{ ce = 1, part = "MT29F256G08EBHAF" }]
+"#,
+        )
+        .unwrap();
         let mut details = sample_details();
         details.vendor_id = 0x18A5;
         details.product_id = 0x0243;

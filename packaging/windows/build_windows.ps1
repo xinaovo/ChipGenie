@@ -19,10 +19,6 @@ if ($LASTEXITCODE -ne 0) {
 
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
 Copy-Item -Force (Join-Path $RootDir "target\$Target\release\chipgenie-desktop.exe") (Join-Path $DistDir "chipgenie-desktop.exe")
-$DbPath = Join-Path $RootDir "data\chips.toml"
-if (Test-Path $DbPath) {
-    Copy-Item -Force $DbPath (Join-Path $DistDir "chips.toml")
-}
 $ExtraDbPath = Join-Path $RootDir "data\chipgenie.toml"
 if (Test-Path $ExtraDbPath) {
     Copy-Item -Force $ExtraDbPath (Join-Path $DistDir "chipgenie.toml")

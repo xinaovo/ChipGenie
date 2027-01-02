@@ -84,13 +84,24 @@ pub fn detect_os_language() -> Language {
     Language::En
 }
 
-/// Resolve the preferences file path. Honors `CHIPGENIE_CONFIG_DIR` (forwarded
-/// across `pkexec` on Linux so root reads/writes the real user's settings).
-pub fn preferences_path() -> Option<PathBuf> {
+/// Resolve the ChipGenie configuration directory. Honors
+/// `CHIPGENIE_CONFIG_DIR` (forwarded across `pkexec` on Linux so root reads
+/// and writes the real user's settings and converted database).
+pub fn config_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("CHIPGENIE_CONFIG_DIR").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(dir).join("preferences.json"));
+        return Some(PathBuf::from(dir));
     }
-    dirs::config_dir().map(|dir| dir.join("chipgenie").join("preferences.json"))
+    dirs::config_dir().map(|dir| dir.join("chipgenie"))
+}
+
+/// Resolve the preferences file path.
+pub fn preferences_path() -> Option<PathBuf> {
+    config_dir().map(|dir| dir.join("preferences.json"))
+}
+
+/// Resolve the default path where a converted `Chips.wdb` TOML database is saved.
+pub fn converted_chips_db_path() -> Option<PathBuf> {
+    config_dir().map(|dir| dir.join("chips.toml"))
 }
 
 pub fn load_preferences_from(path: &Path) -> UiPreferences {

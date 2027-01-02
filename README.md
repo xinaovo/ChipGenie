@@ -1,20 +1,22 @@
 # ChipGenie
 
-Clean-room Rust replacement for ChipGenius (CLI, GPUI desktop GUI, and WebUSB frontend).
+Clean-room Rust replacement for ChipGenius (CLI and GPUI desktop GUI).
 
 - Pure safe Rust (`#![forbid(unsafe_code)]` in every crate/module root)
 - USB access through `nusb` (`=0.2.1`) in `chipgenie-nusb` (shared by CLI and desktop)
-- Transport-agnostic `chipgenie-core` library with browser WebUSB backend in `chipgenie-web`
-- Shared high-contrast dark GPUI interface (`chipgenie-ui`): desktop shows a
-  left USB device tree and right device info pane; web reuses the same UI
-  without the device tree pane
-- Distributed database is **UTF-8 TOML** (`data/chips.toml`); ChipGenie's
-  parser never reads the original binary/GBK `Chips.wdb` format. An offline
-  Python converter handles legacy files and emits UTF-8 TOML
-- The built-in database is converted from `data/chips.toml` into static Rust
-  data structures **at compile time** using
-  [PyMeta](https://github.com/shBLOCK/pymeta) (CPython >= 3.12 required at build
-  time); external `--db` files are still parsed from UTF-8 TOML at runtime
+- Transport-agnostic `chipgenie-core` library with built-in `Chips.wdb` -> UTF-8
+  TOML converter (`wdb.rs`, using `encoding_rs::GBK`)
+- High-contrast dark GPUI interface (`chipgenie-ui`): left USB device tree and
+  right categorized device info pane
+- ChipGenie does **not** distribute or embed ChipGenius's `Chips.wdb` or any
+  database derived from it (`chips.toml`). Only ChipGenie's own
+  `data/chipgenie.toml` is embedded at compile time via
+  [PyMeta](https://github.com/shBLOCK/pymeta) (CPython >= 3.12 required when
+  building with default features)
+- On startup, ChipGenie checks both for a valid converted `chips.toml` (if
+  missing or invalid, the desktop app prompts the user to drag and drop or
+  select `Chips.wdb` and converts it locally) and for ChipGenie's own
+  `chipgenie.toml`
 - Implements USB Bulk-Only Transport, SCSI INQUIRY / READ CAPACITY, and
   vendor-specific probes selected from the database controller vendor:
   - Alcor Micro (`9A`, `FA 0E`, `FA 00`) — hardware-validated on AU6989SN-GTA
@@ -123,36 +125,21 @@ Packaging scripts under `packaging/`:
 - **Windows (`.exe`):** `./packaging/windows/build_windows.ps1` (pass
   `-NoEmbeddedDb` to build without the embedded database).
 
-## Web (WebAssembly + WebUSB)
-
-The web build reuses `chipgenie-ui` with the USB device tree pane disabled and
-fetches `./chips.toml` at runtime (no PyMeta/CPython required).
-
-```bash
-cd ChipGenie
-rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --locked
-./packaging/web/build_web.sh
-```
-
-Serve `dist/web/` over HTTPS or `http://localhost` in a WebUSB-capable browser
-(Chromium-based). Note that many operating systems restrict WebUSB access to
-active USB mass-storage interfaces.
-
 ## Database
 
-The runtime database is `ChipGenie/data/chips.toml` plus ChipGenie's own
-overlay file `ChipGenie/data/chipgenie.toml`. Pass `--db <path>` multiple times
-to load and merge custom TOML files (later files take precedence on matching
-USB VID/PID and flash ID prefixes). When `--db` is omitted, ChipGenie resolves
-`chips.toml` (base) and `chipgenie.toml` (overlay) in this order:
+ChipGenie does **not** ship `Chips.wdb` or `chips.toml`. On startup it checks:
 
-1. `./`, then `./data/`
-2. next to the executable, then `<exe>/data/`
-3. `data/` in the workspace layout
-4. fallback: the static Rust data generated at compile time from
-   `data/chips.toml` and `data/chipgenie.toml` by the PyMeta macro in
-   `database.rs` (no runtime TOML parsing is involved)
+1. whether a valid converted ChipGenius database (`chips.toml`) exists in the
+   user config directory (`$CHIPGENIE_CONFIG_DIR` or OS config dir
+   `chipgenie/chips.toml`), next to the executable, or in `./` / `./data/`. If
+   none is found, `chipgenie-desktop` prompts the user to drag and drop or
+   select `Chips.wdb` and converts it locally into UTF-8 TOML;
+2. whether ChipGenie's own database (`chipgenie.toml`) exists (on disk or
+   embedded when built with `embedded-db`).
+
+When both are present, `chipgenie.toml` overlays `chips.toml` (taking
+precedence on matching USB VID/PID and flash ID prefixes). Pass `--db <path>`
+multiple times on the CLI/desktop to load and merge explicit TOML files.
 
 Schema (see `data/chips.toml`):
 
@@ -182,20 +169,23 @@ parts = [
 
 ### Converting a legacy `Chips.wdb`
 
-The original `Chips.wdb` is not distributed with ChipGenie. If you have a
-legally obtained copy, regenerate `data/chips.toml` with the included offline
-converter. The script performs the legacy header check, XOR decryption, GBK
-input decoding, and writes UTF-8 TOML; the runtime has no WDB parser, no GBK
-decoder, and no GBK lookup table:
+The original `Chips.wdb` and any database derived from it are not distributed
+with ChipGenie. Supply your own copy using either:
 
-```bash
-python3 scripts/convert_wdb_to_toml.py /path/to/Chips.wdb -o data/chips.toml
-```
+- **Desktop GUI:** drag and drop `Chips.wdb` onto the window or click
+  `Select Chips.wdb...` when prompted on startup.
+- **CLI:**
+  ```bash
+  # Save to the default user config directory (chips.toml)
+  chipgenie convert-wdb /path/to/Chips.wdb
 
-The converter reports entry counts and skips malformed rows with a warning.
-The checked-in `data/chips.toml` was generated from the sample originally
-supplied for analysis (`596` USB entries, `1136` flash entries, date
-`2019-12-29`).
+  # Or write to a specific path (or "-" for stdout)
+  chipgenie convert-wdb /path/to/Chips.wdb -o /path/to/chips.toml
+  ```
+- **Optional Python helper:**
+  ```bash
+  python3 scripts/convert_wdb_to_toml.py /path/to/Chips.wdb -o /path/to/chips.toml
+  ```
 
 ## Usage
 
@@ -226,14 +216,15 @@ hidden testing helper (still using `nusb::Device::from_fd`):
 The CLI detaches the Linux kernel driver for the selected interface before
 claiming it and reattaches it on every exit path.
 
-## Architecture / WebUSB portability
+## Architecture
 
 ```
 crates/chipgenie-core/
-  build.rs       # tracks data/chips.toml so PyMeta re-expands on changes
-  transport.rs   # UsbTransport async trait (control_in / bulk_out / bulk_in)
-  database.rs    # UTF-8 TOML runtime parser, PyMeta compile-time embedded data, lookups
-  bot.rs         # CBW/CSW framing, SCSI INQUIRY/READ CAPACITY
+  build.rs       # tracks data/chipgenie.toml so PyMeta re-expands on changes
+  transport.rs   # UsbTransport async trait (control_in / bulk_out / bulk_in / clear_halt)
+  database.rs    # UTF-8 TOML parser, PyMeta embedding of data/chipgenie.toml, lookups
+  wdb.rs         # built-in Chips.wdb -> UTF-8 TOML converter (encoding_rs::GBK)
+  bot.rs         # CBW/CSW framing, stall recovery, SCSI commands
   alcor.rs       # Alcor response parsing, chip-code map, vendor probe
   phison.rs      # Phison PS2251 probe/response parsing
   chipsbank.rs   # Chipsbank CBM probe
@@ -243,8 +234,8 @@ crates/chipgenie-core/
   innostor.rs    # Innostor probe (INQU/NFTL/NAND)
   sss.rs         # SSS/Toshiba probe
   skymedi.rs     # Skymedi common probe path
-  firstchip.rs   # FirstChip FC1178/FC1179/ZC3270 probe
-  is918.rs       # IS918_BW and IS918M_GA probes
+  firstchip.rs   # FirstChip FC1178/FC1179/ZC3270/FC3379/ZC3281 probe
+  is918.rs       # IS918/IS919 family probes
   icreate.rs     # iCreate i5128/i5188 probe
   silicongo.rs   # SiliconGo / Yeestor probe
   netac.rs       # Netac F5 probe
@@ -254,31 +245,27 @@ crates/chipgenie-core/
 crates/chipgenie-nusb/
   lib.rs         # shared nusb transport, enumeration, config inspection, driver guard
 crates/chipgenie-cli/
-  main.rs        # clap CLI frontend
+  main.rs        # clap CLI frontend (list, info, decode-db, convert-wdb)
 crates/chipgenie-ui/
-  lib.rs         # shared high-contrast GPUI view (desktop tree + info / web info-only)
+  lib.rs         # high-contrast GPUI desktop view (tree, info, WDB import prompt)
 crates/chipgenie-desktop/
   main.rs        # GPUI desktop app entrypoint
+  prefs.rs       # saved UI preferences and config directory resolution
+  elevate.rs     # Linux launch-time pkexec elevation
   tree.rs        # USB bus/hub/port tree builder
-crates/chipgenie-web/
-  lib.rs         # WASM single-threaded GPUI entrypoint
-  webusb.rs      # WebUSB UsbTransport implementation and database fetch
 packaging/
   linux/         # .desktop entry, icon, AppImage build script
   macos/         # Info.plist, .app bundle build script
   windows/       # Windows packaging script
-  web/           # index.html, wasm-bindgen build script
 data/
-  chips.toml     # distributed ChipGenie database (TOML, embedded at build time)
+  chipgenie.toml # ChipGenie's own database overlay (embedded at build time)
 scripts/
-  convert_wdb_to_toml.py # offline legacy Chips.wdb -> UTF-8 TOML converter
+  convert_wdb_to_toml.py # optional offline Chips.wdb -> UTF-8 TOML converter
 ```
 
 Only `chipgenie-nusb` (used by `chipgenie-cli` and `chipgenie-desktop`) knows
-about `nusb`/OS USB details. `chipgenie-web` implements `UsbTransport` with
-WebUSB transfer promises and reuses `chipgenie-ui` without the USB device tree
-pane; protocol framing, TOML database logic, matching, and rendering stay
-unchanged.
+about `nusb`/OS USB details. Protocol framing, WDB conversion, TOML database
+logic, matching, and rendering stay transport-agnostic inside `chipgenie-core`.
 
 See `SPEC.md` for the original clean-room behaviour specification and
 `../RE/VENDOR_PROBES.md` for reverse-engineering notes on the vendor protocols.

@@ -4,12 +4,12 @@
 use std::path::{Path, PathBuf};
 
 use chipgenie_core::{
-    decode_db_report, decode_db_to_json, list_to_json, render_decode_db_text, render_list_text,
-    render_report_text, report_to_json, Database, UsbDeviceSummary, VendorFamily,
+    convert_wdb_bytes, decode_db_report, decode_db_to_json, list_to_json, render_decode_db_text,
+    render_list_text, render_report_text, report_to_json, Database, UsbDeviceSummary, VendorFamily,
     VendorProbeSelection,
 };
 use chipgenie_nusb::{
-    discover_database_files, list_devices, parse_usbfs_bus_addr, probe_device_info,
+    discover_valid_database, list_devices, parse_usbfs_bus_addr, probe_device_info,
     summarize_device,
 };
 use clap::{Parser, Subcommand};
@@ -71,7 +71,7 @@ enum Command {
     /// Validate and parse a ChipGenie TOML database.
     #[command(name = "decode-db")]
     DecodeDb {
-        /// Path to chips.toml.
+        /// Path to chips.toml or chipgenie.toml.
         path: PathBuf,
         /// Output as JSON.
         #[arg(long)]
@@ -79,6 +79,16 @@ enum Command {
         /// Look up a flash ID (hex) in the flash table.
         #[arg(long = "flash-id", value_name = "HEX")]
         flash_id: Option<String>,
+    },
+    /// Convert a user-supplied ChipGenius Chips.wdb file to UTF-8 TOML.
+    #[command(name = "convert-wdb")]
+    ConvertWdb {
+        /// Path to legacy Chips.wdb.
+        input: PathBuf,
+        /// Output TOML path (use "-" for stdout; defaults to the user config
+        /// directory's chips.toml).
+        #[arg(short, long, value_name = "PATH")]
+        output: Option<PathBuf>,
     },
 }
 
@@ -117,7 +127,65 @@ fn run() -> Result<(), String> {
             json,
             flash_id,
         } => cmd_decode_db(&path, json, flash_id.as_deref()),
+        Command::ConvertWdb { input, output } => cmd_convert_wdb(&input, output.as_deref()),
     }
+}
+
+fn cli_config_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("CHIPGENIE_CONFIG_DIR").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
+    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(xdg).join("chipgenie"));
+    }
+    #[cfg(unix)]
+    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(home).join(".config").join("chipgenie"));
+    }
+    #[cfg(windows)]
+    if let Some(appdata) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(appdata).join("chipgenie"));
+    }
+    None
+}
+
+fn cmd_convert_wdb(input: &Path, output: Option<&Path>) -> Result<(), String> {
+    let bytes = std::fs::read(input)
+        .map_err(|err| format!("failed to read {}: {err}", input.display()))?;
+    let converted = convert_wdb_bytes(&bytes).map_err(|err| err.to_string())?;
+
+    let write_stdout = output.is_some_and(|p| p == Path::new("-"));
+    if write_stdout {
+        print!("{}", converted.toml);
+        return Ok(());
+    }
+
+    let target = match output {
+        Some(path) => path.to_path_buf(),
+        None => cli_config_dir()
+            .ok_or_else(|| {
+                "could not determine default config directory; pass -o <PATH>".to_string()
+            })?
+            .join("chips.toml"),
+    };
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|err| format!("failed to create {}: {err}", parent.display()))?;
+    }
+    std::fs::write(&target, converted.toml.as_bytes())
+        .map_err(|err| format!("failed to write {}: {err}", target.display()))?;
+    eprintln!(
+        "wrote {} (date {}, {} USB entries, {} flash entries, {} skipped)",
+        target.display(),
+        converted.stats.date,
+        converted.stats.usb_count,
+        converted.stats.flash_count,
+        converted.stats.skipped.len()
+    );
+    for (line_no, reason) in converted.stats.skipped.iter().take(20) {
+        eprintln!("warning: line {line_no}: {reason}");
+    }
+    Ok(())
 }
 
 fn cmd_list(json: bool) -> Result<(), String> {
@@ -200,60 +268,76 @@ fn select_device(
         .ok_or_else(|| "no USB mass storage device found".to_string())
 }
 
-/// Resolve and load one or more TOML databases. Returns `(database, warning)`.
-fn load_database(explicit: &[PathBuf]) -> Result<(Option<Database>, Option<String>), String> {
+/// Resolve and load databases. Returns `(merged_database, warnings)`.
+fn load_database(explicit: &[PathBuf]) -> Result<(Option<Database>, Vec<String>), String> {
     if !explicit.is_empty() {
         let db = Database::from_files(explicit)
             .map_err(|err| format!("failed to load database: {err}"))?;
-        return Ok((Some(db), None));
+        return Ok((Some(db), Vec::new()));
     }
 
-    let discovered = discover_database_files();
-    if !discovered.is_empty() {
-        let mut merged: Option<Database> = None;
-        let mut last_error: Option<String> = None;
-        for path in discovered {
-            match Database::from_file(&path) {
-                Ok(db) => {
-                    merged = Some(match merged {
-                        Some(base) => base.merge(&db),
-                        None => db,
-                    });
-                }
-                Err(err) => {
-                    last_error = Some(format!(
-                        "failed to load database {}: {err}",
-                        path.display()
-                    ));
-                }
+    let cfg_dir = cli_config_dir();
+    let mut warnings = Vec::new();
+
+    let chips_db = match discover_valid_database("chips.toml", cfg_dir.as_deref()) {
+        Ok(Some((_path, db))) => Some(db),
+        Ok(None) => {
+            warnings.push(
+                "converted ChipGenius database (chips.toml) not found; run `chipgenie convert-wdb <Chips.wdb>` to import it"
+                    .to_string(),
+            );
+            None
+        }
+        Err((path, err)) => {
+            warnings.push(format!(
+                "converted ChipGenius database {} is invalid ({err}); run `chipgenie convert-wdb <Chips.wdb>` to regenerate it",
+                path.display()
+            ));
+            None
+        }
+    };
+
+    let chipgenie_db = match discover_valid_database("chipgenie.toml", cfg_dir.as_deref()) {
+        Ok(Some((_path, db))) => Some(db),
+        Ok(None) => {
+            #[cfg(feature = "embedded-db")]
+            {
+                Some(Database::embedded())
+            }
+            #[cfg(not(feature = "embedded-db"))]
+            {
+                warnings.push("ChipGenie database (chipgenie.toml) was not found".to_string());
+                None
             }
         }
-        if let Some(db) = merged {
-            return Ok((Some(db), last_error));
+        Err((path, err)) => {
+            #[cfg(feature = "embedded-db")]
+            {
+                warnings.push(format!(
+                    "ChipGenie database {} is invalid ({err}); using embedded chipgenie.toml",
+                    path.display()
+                ));
+                Some(Database::embedded())
+            }
+            #[cfg(not(feature = "embedded-db"))]
+            {
+                warnings.push(format!(
+                    "ChipGenie database {} is invalid: {err}",
+                    path.display()
+                ));
+                None
+            }
         }
-        #[cfg(feature = "embedded-db")]
-        {
-            let db = Database::embedded();
-            let warning = last_error.map(|err| format!("{err}; using embedded database"));
-            return Ok((Some(db), warning));
-        }
-        #[cfg(not(feature = "embedded-db"))]
-        {
-            let msg = last_error.unwrap_or_else(|| "failed to load databases".to_string());
-            return Err(format!(
-                "{msg}; this build has no embedded database, provide a valid --db <path>"
-            ));
-        }
-    }
+    };
 
-    #[cfg(feature = "embedded-db")]
-    {
-        Ok((Some(Database::embedded()), None))
-    }
-    #[cfg(not(feature = "embedded-db"))]
-    {
-        Err("this build has no embedded database; pass --db <path> or place chips.toml / chipgenie.toml in ./data/ or next to the executable".to_string())
-    }
+    let merged = match (chips_db, chipgenie_db) {
+        (Some(base), Some(overlay)) => Some(base.merge(&overlay)),
+        (Some(base), None) => Some(base),
+        (None, Some(overlay)) => Some(overlay),
+        (None, None) => None,
+    };
+
+    Ok((merged, warnings))
 }
 
 fn normalize_flash_id(raw: &str) -> Result<String, String> {
@@ -322,8 +406,8 @@ fn cmd_info(
     let devices = list_devices()?;
     let target = select_device(&devices, device_selector, linux_usbfs_node)?;
     let probe_selection = parse_vendor_selection(no_vendor_probe, probe_vendor)?;
-    let (db, warning) = load_database(db_paths)?;
-    if let Some(warning) = warning {
+    let (db, warnings) = load_database(db_paths)?;
+    for warning in warnings {
         eprintln!("warning: {warning}");
     }
 

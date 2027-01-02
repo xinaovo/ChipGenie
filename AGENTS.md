@@ -5,16 +5,16 @@ Inherits the workspace rules in `../AGENTS.md`.
 ## Scope
 
 Rust workspace for `chipgenie-core`, the shared `chipgenie-nusb` helper, the
-`chipgenie` CLI, the shared GPUI UI (`chipgenie-ui`), the desktop GUI
-(`chipgenie-desktop`), the WebAssembly/WebUSB frontend (`chipgenie-web`), the
-UTF-8 TOML database, packaging scripts, and offline legacy converter.
+`chipgenie` CLI, the GPUI UI (`chipgenie-ui`), the desktop GUI
+(`chipgenie-desktop`), ChipGenie's own UTF-8 TOML database (`data/chipgenie.toml`),
+packaging scripts, and optional offline legacy converter.
 
 ## Workspace rules
 
 - Read `SPEC.md` and `README.md` before changing CLI behaviour or output shape.
 - Keep the core transport-agnostic; only `crates/chipgenie-nusb` (used by
   `chipgenie-cli` and `chipgenie-desktop`) may depend on `nusb` or OS-specific
-  USB APIs. `crates/chipgenie-web` uses browser WebUSB.
+  USB APIs.
 - Every crate and module root keeps `#![forbid(unsafe_code)]`.
 - Build/test offline once dependencies are cached:
   ```bash
@@ -22,22 +22,24 @@ UTF-8 TOML database, packaging scripts, and offline legacy converter.
   cargo build --offline --workspace
   ```
 - Desktop default builds require CPython >= 3.12 with development headers
-  because PyMeta converts the embedded database at compile time; pass
-  `--no-default-features` to skip the embedded database. Web builds fetch
-  `./chips.toml` at runtime and do not require PyMeta/CPython.
+  because PyMeta converts `data/chipgenie.toml` at compile time; pass
+  `--no-default-features` to skip the embedded database.
 
 ## Database rules
 
-- `data/chips.toml` is the runtime database (UTF-8 TOML, format_version 1).
-- The embedded fallback is generated into static Rust data at compile time by
-  the PyMeta macro in `crates/chipgenie-core/src/database.rs`; `build.rs` tracks
-  `data/chips.toml` so edits trigger re-expansion.
-- Runtime code parses UTF-8 TOML only for external `--db` files. Never add WDB
-  parsing, XOR decryption, or GBK decoding to the Rust crates.
-- Legacy conversion belongs solely in `scripts/convert_wdb_to_toml.py` and must
-  write explicit UTF-8 bytes.
-- Avoid hand-editing generated TOML; if the database must change, update the
-  converter/regenerate and keep converter output deterministic.
+- Never distribute, commit, embed, or package ChipGenius's `Chips.wdb` or any
+  file derived from it (`chips.toml`).
+- Only ChipGenie's own `data/chipgenie.toml` is embedded at compile time by the
+  PyMeta macro in `crates/chipgenie-core/src/database.rs`; `build.rs` tracks
+  `data/chipgenie.toml` so edits trigger re-expansion.
+- The built-in Rust converter in `crates/chipgenie-core/src/wdb.rs` (using
+  `encoding_rs::GBK`) converts a user-supplied `Chips.wdb` locally to UTF-8
+  TOML (`format_version = 1`).
+- On startup, check both whether a valid converted `chips.toml` exists (if not,
+  prompt the user to drag-and-drop or select `Chips.wdb`) and whether
+  ChipGenie's own `chipgenie.toml` exists.
+- Keep `scripts/convert_wdb_to_toml.py` in sync with `wdb.rs` if the TOML
+  schema changes.
 
 ## Detection rules
 
@@ -51,7 +53,8 @@ UTF-8 TOML database, packaging scripts, and offline legacy converter.
 ## Layout
 
 - `crates/` — Rust workspace members (`chipgenie-core`, `chipgenie-nusb`,
-  `chipgenie-cli`, `chipgenie-ui`, `chipgenie-desktop`, `chipgenie-web`).
-- `packaging/` — Windows, Linux (AppImage), macOS (`.app`), and Web scripts.
-- `data/` — shipped `chips.toml`.
-- `scripts/` — offline converter.
+  `chipgenie-cli`, `chipgenie-ui`, `chipgenie-desktop`).
+- `packaging/` — Windows, Linux (AppImage), and macOS (`.app`) scripts.
+- `data/` — ChipGenie's own `chipgenie.toml` overlay (`chips.toml` is never
+  distributed).
+- `scripts/` — optional offline Python converter.

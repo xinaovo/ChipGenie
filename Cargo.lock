@@ -804,6 +804,7 @@ dependencies = [
 name = "chipgenie-core"
 version = "0.1.0"
 dependencies = [
+ "encoding_rs",
  "hex",
  "pymeta",
  "serde",
@@ -842,20 +843,6 @@ version = "0.1.0"
 dependencies = [
  "chipgenie-core",
  "gpui",
-]
-
-[[package]]
-name = "chipgenie-web"
-version = "0.1.0"
-dependencies = [
- "chipgenie-core",
- "chipgenie-ui",
- "gpui",
- "gpui_platform",
- "js-sys",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
 ]
 
 [[package]]
