@@ -33,6 +33,7 @@ use prefs::{load_preferences, save_preferences, UiPreferences};
 use tree::{build_usb_tree, TreeDevice};
 
 const AUTO_REFRESH_INTERVAL: Duration = Duration::from_millis(1500);
+const TOAST_DURATION: Duration = Duration::from_secs(3);
 const APP_ICON_PNG: &[u8] = include_bytes!("../../../packaging/linux/chipgenie.png");
 
 fn load_window_icon() -> Option<Arc<image::RgbaImage>> {
@@ -296,13 +297,21 @@ fn convert_and_install_wdb(
                     st.chips_db = Some(db);
                     st.needs_chips_db = false;
                     rebuild_merged_db(&mut st);
-                    let notice = match &st.chipgenie_db {
-                        Some(_) => Some(msg),
-                        None => Some(format!("{msg}\n{}", lang.chipgenie_db_missing())),
-                    };
+                    let notice = st
+                        .chipgenie_db
+                        .is_none()
+                        .then(|| lang.chipgenie_db_missing().to_string());
                     st.db_notice = notice.clone();
                     view.set_db_setup_state(false, false, None, cx);
                     view.set_notice(notice, cx);
+                    let toast_id = view.show_toast(msg, cx);
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(TOAST_DURATION).await;
+                        let _ = this.update(cx, |view, cx| {
+                            view.dismiss_toast(Some(toast_id), cx);
+                        });
+                    })
+                    .detach();
                 }
                 Err(err) => {
                     view.set_db_setup_state(true, false, Some(lang.wdb_convert_failed(&err)), cx);

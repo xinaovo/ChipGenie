@@ -387,6 +387,8 @@ pub struct ChipGenieView {
     selected_id: Option<String>,
     status: ProbeStatus,
     notice: Option<String>,
+    toast: Option<(u64, String)>,
+    next_toast_id: u64,
     needs_chips_db: bool,
     db_setup_busy: bool,
     db_setup_error: Option<String>,
@@ -424,6 +426,8 @@ impl ChipGenieView {
             selected_id: None,
             status: ProbeStatus::Idle,
             notice: None,
+            toast: None,
+            next_toast_id: 0,
             needs_chips_db: false,
             db_setup_busy: false,
             db_setup_error: None,
@@ -532,6 +536,33 @@ impl ChipGenieView {
         self.notice = notice;
         self.needs_scrollbar_refresh = true;
         cx.notify();
+    }
+
+    /// Show a dismissible toast notification and return its unique ID.
+    pub fn show_toast(&mut self, message: impl Into<String>, cx: &mut Context<Self>) -> u64 {
+        self.next_toast_id = self.next_toast_id.wrapping_add(1);
+        let id = self.next_toast_id;
+        self.toast = Some((id, message.into()));
+        cx.notify();
+        id
+    }
+
+    /// Dismiss the active toast. When `id` is `Some`, only dismisses if it
+    /// matches the currently displayed toast so stale timers are ignored.
+    pub fn dismiss_toast(&mut self, id: Option<u64>, cx: &mut Context<Self>) {
+        let should_clear = match (&self.toast, id) {
+            (Some(_), None) => true,
+            (Some((active_id, _)), Some(target)) => *active_id == target,
+            (None, _) => false,
+        };
+        if should_clear {
+            self.toast = None;
+            cx.notify();
+        }
+    }
+
+    pub fn toast_message(&self) -> Option<&str> {
+        self.toast.as_ref().map(|(_, msg)| msg.as_str())
     }
 
     fn render_button(
@@ -1303,6 +1334,63 @@ impl ChipGenieView {
             }))
             .child(card)
     }
+
+    fn render_toast(&self, id: u64, message: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("toast-notification")
+            .absolute()
+            .bottom(px(16.0))
+            .right(px(16.0))
+            .max_w(px(460.0))
+            .px(px(14.0))
+            .py(px(10.0))
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap(px(12.0))
+            .rounded(px(6.0))
+            .bg(rgb(COLOR_PANEL))
+            .border_1()
+            .border_color(rgb(COLOR_ACCENT_MSC))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_this, _event: &MouseDownEvent, _window, cx| {
+                    cx.stop_propagation();
+                }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .text_size(px(13.0))
+                    .text_color(rgb(COLOR_TEXT))
+                    .child(SharedString::from(message.to_string())),
+            )
+            .child(
+                div()
+                    .id("toast-close-btn")
+                    .flex_shrink_0()
+                    .px(px(6.0))
+                    .py(px(1.0))
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .text_size(px(14.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(COLOR_TEXT))
+                    .hover(|s| s.bg(rgb(COLOR_ROW_HOVER)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_this, _event: &MouseDownEvent, _window, cx| {
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.dismiss_toast(Some(id), cx);
+                        cx.stop_propagation();
+                    }))
+                    .child("×"),
+            )
+    }
 }
 
 impl Render for ChipGenieView {
@@ -1400,6 +1488,10 @@ impl Render for ChipGenieView {
             .child(self.render_tree_pane(effective_tree_w, cx))
             .child(self.render_splitter(effective_tree_w, cx))
             .child(self.render_info_pane(viewport_w, cx));
+
+        if let Some((toast_id, ref toast_msg)) = self.toast {
+            root = root.child(self.render_toast(toast_id, toast_msg, cx));
+        }
 
         if self.needs_chips_db {
             root = root.child(self.render_db_setup_modal(cx));
