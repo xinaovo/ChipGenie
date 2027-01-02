@@ -736,7 +736,16 @@ impl ChipGenieView {
         let lang = self.language;
         let arrow = if self.lang_menu_open { "▲" } else { "▼" };
 
-        let mut lang_control = div().relative().flex_shrink_0().child(
+        let mut lang_control = div()
+            .relative()
+            .flex_shrink_0()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_this, _event: &MouseDownEvent, _window, cx| {
+                    cx.stop_propagation();
+                }),
+            )
+            .child(
             div()
                 .id("lang-dropdown-btn")
                 .flex()
@@ -1035,6 +1044,7 @@ impl ChipGenieView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                    this.lang_menu_open = false;
                     this.resizing_tree = Some(DragResize {
                         start_x: f32::from(event.position.x),
                         start_width: effective_width,
@@ -1443,7 +1453,16 @@ impl ChipGenieView {
         let lang = self.language;
         let arrow = if self.lang_menu_open { "▲" } else { "▼" };
 
-        let mut lang_control = div().relative().flex_shrink_0().child(
+        let mut lang_control = div()
+            .relative()
+            .flex_shrink_0()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_this, _event: &MouseDownEvent, _window, cx| {
+                    cx.stop_propagation();
+                }),
+            )
+            .child(
             div()
                 .id("eula-lang-dropdown-btn")
                 .flex()
@@ -1761,7 +1780,11 @@ impl ChipGenieView {
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|_this, _event, _window, cx| {
+                cx.listener(|this, _event, _window, cx| {
+                    if this.lang_menu_open {
+                        this.lang_menu_open = false;
+                        cx.notify();
+                    }
                     cx.stop_propagation();
                 }),
             )
@@ -2088,6 +2111,15 @@ impl Render for ChipGenieView {
             .flex_row()
             .bg(rgb(COLOR_BG))
             .text_color(rgb(COLOR_TEXT))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _event: &MouseDownEvent, _window, cx| {
+                    if this.lang_menu_open {
+                        this.lang_menu_open = false;
+                        cx.notify();
+                    }
+                }),
+            )
             .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 if let Some(path) = paths.paths().first().cloned() {
                     if let Some(cb) = this.on_drop_wdb.take() {

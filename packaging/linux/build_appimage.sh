@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 DIST_DIR="${ROOT_DIR}/dist"
 APPDIR="${DIST_DIR}/ChipGenie.AppDir"
 ARCH="${ARCH:-$(uname -m)}"
-VERSION="${VERSION:-0.1.0}"
+VERSION="${VERSION:-0.2.0}"
 OUTPUT="${DIST_DIR}/ChipGenie-${VERSION}-${ARCH}.AppImage"
 
 if [[ "${NO_EMBEDDED_DB:-0}" == "1" ]]; then
