@@ -10,10 +10,19 @@ pub const DEFAULT_WINDOW_WIDTH: f32 = 980.0;
 pub const DEFAULT_WINDOW_HEIGHT: f32 = 640.0;
 pub const MIN_WINDOW_WIDTH: f32 = 480.0;
 pub const MIN_WINDOW_HEIGHT: f32 = 360.0;
+pub const EULA_NOT_ACCEPTED: &str = "not-accepted";
+pub const EULA_ACCEPTED: &str = "accepted";
+
+fn default_eula() -> String {
+    EULA_NOT_ACCEPTED.to_string()
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiPreferences {
+    /// Whether the user has accepted the license and risk notice (`"not-accepted"` or `"accepted"`).
+    #[serde(rename = "EULA", default = "default_eula")]
+    pub eula: String,
     /// User-selected language code (`"en"`, `"zh_cn"`). `None` auto-detects
     /// OS language on startup.
     pub language: Option<String>,
@@ -30,6 +39,7 @@ pub struct UiPreferences {
 impl Default for UiPreferences {
     fn default() -> Self {
         Self {
+            eula: default_eula(),
             language: None,
             auto_refresh: true,
             tree_width: DEFAULT_TREE_WIDTH,
@@ -40,6 +50,14 @@ impl Default for UiPreferences {
 }
 
 impl UiPreferences {
+    pub fn is_eula_accepted(&self) -> bool {
+        self.eula == EULA_ACCEPTED
+    }
+
+    pub fn accept_eula(&mut self) {
+        self.eula = EULA_ACCEPTED.to_string();
+    }
+
     /// Resolve the active language, prioritizing user selection over OS
     /// locale detection and falling back to English.
     pub fn effective_language(&self) -> Language {
@@ -50,6 +68,9 @@ impl UiPreferences {
     }
 
     pub fn sanitize(&mut self) {
+        if self.eula != EULA_ACCEPTED {
+            self.eula = default_eula();
+        }
         if let Some(ref code) = self.language {
             if Language::from_code(code).is_none() {
                 self.language = None;
@@ -155,6 +176,7 @@ mod tests {
     #[test]
     fn defaults_and_sanitizes_invalid_values() {
         let mut prefs = UiPreferences {
+            eula: "maybe".to_string(),
             language: Some("xx_yy".to_string()),
             auto_refresh: true,
             tree_width: 10.0,
@@ -162,6 +184,8 @@ mod tests {
             window_height: 100.0,
         };
         prefs.sanitize();
+        assert_eq!(prefs.eula, EULA_NOT_ACCEPTED);
+        assert!(!prefs.is_eula_accepted());
         assert_eq!(prefs.language, None);
         assert!(prefs.auto_refresh);
         assert_eq!(prefs.tree_width, MIN_TREE_WIDTH);
@@ -172,12 +196,15 @@ mod tests {
     #[test]
     fn roundtrips_json_preferences() {
         let orig = UiPreferences {
+            eula: EULA_ACCEPTED.to_string(),
             language: Some("zh_cn".to_string()),
             auto_refresh: false,
             tree_width: 412.5,
             window_width: 1200.0,
             window_height: 780.0,
         };
+        let raw = serde_json::to_string(&orig).unwrap();
+        assert!(raw.contains("\"EULA\":\"accepted\""));
         let dir = std::env::temp_dir().join(format!(
             "chipgenie-prefs-test-{}",
             std::process::id()
@@ -187,5 +214,6 @@ mod tests {
         let loaded = load_preferences_from(&path);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(loaded, orig);
+        assert!(loaded.is_eula_accepted());
     }
 }

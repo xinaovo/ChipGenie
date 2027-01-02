@@ -6,6 +6,8 @@
 
 pub mod i18n;
 
+rust_i18n::i18n!("locales", fallback = "en");
+
 use std::path::PathBuf;
 
 use chipgenie_core::{DeviceReport, FlashInfo};
@@ -14,7 +16,7 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollHandle, SharedString, Stateful, Window,
 };
 
-pub use i18n::Language;
+pub use i18n::{set_active_locale, Language};
 
 // High-contrast dark palette. No grey text is used on dark surfaces.
 const COLOR_BG: u32 = 0x080B12;
@@ -104,10 +106,10 @@ fn format_speed_display(speed: &str) -> String {
     }
 }
 
-fn push_non_empty(rows: &mut Vec<InfoRow>, label: &str, value: String, tone: InfoTone) {
+fn push_non_empty(rows: &mut Vec<InfoRow>, label: impl Into<String>, value: String, tone: InfoTone) {
     if !value.trim().is_empty() {
         rows.push(InfoRow {
-            label: label.to_string(),
+            label: label.into(),
             value,
             tone,
         });
@@ -390,6 +392,8 @@ pub struct ChipGenieView {
     notice: Option<String>,
     toast: Option<(u64, String)>,
     next_toast_id: u64,
+    eula_required: bool,
+    eula_scroll_handle: ScrollHandle,
     chipgenie_db_error: Option<String>,
     app_dir_hint: String,
     needs_chips_db: bool,
@@ -403,6 +407,7 @@ pub struct ChipGenieView {
     on_select_wdb: Option<ActionCallback>,
     on_drop_wdb: Option<PathCallback>,
     on_retry_chipgenie_db: Option<ActionCallback>,
+    on_accept_eula: Option<ActionCallback>,
     on_quit: Option<ActionCallback>,
 }
 
@@ -434,6 +439,8 @@ impl ChipGenieView {
             notice: None,
             toast: None,
             next_toast_id: 0,
+            eula_required: false,
+            eula_scroll_handle: ScrollHandle::new(),
             chipgenie_db_error: None,
             app_dir_hint: String::new(),
             needs_chips_db: false,
@@ -447,6 +454,7 @@ impl ChipGenieView {
             on_select_wdb: None,
             on_drop_wdb: None,
             on_retry_chipgenie_db: None,
+            on_accept_eula: None,
             on_quit: None,
         }
     }
@@ -517,6 +525,20 @@ impl ChipGenieView {
 
     pub fn set_on_quit(&mut self, callback: ActionCallback) {
         self.on_quit = Some(callback);
+    }
+
+    pub fn set_on_accept_eula(&mut self, callback: ActionCallback) {
+        self.on_accept_eula = Some(callback);
+    }
+
+    pub fn eula_required(&self) -> bool {
+        self.eula_required
+    }
+
+    pub fn set_eula_required(&mut self, required: bool, cx: &mut Context<Self>) {
+        self.eula_required = required;
+        self.needs_scrollbar_refresh = true;
+        cx.notify();
     }
 
     pub fn set_app_dir_hint(&mut self, dir: impl Into<String>) {
@@ -766,6 +788,7 @@ impl ChipGenieView {
                             this.lang_menu_open = false;
                             if this.language != opt {
                                 this.language = opt;
+                                set_active_locale(opt);
                                 this.needs_scrollbar_refresh = true;
                                 if let Some(cb) = this.on_language_change.take() {
                                     cb(opt, this, window, cx);
@@ -1370,6 +1393,321 @@ impl ChipGenieView {
             .child(card)
     }
 
+    fn render_eula_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let lang = self.language;
+        let arrow = if self.lang_menu_open { "▲" } else { "▼" };
+
+        let mut lang_control = div().relative().flex_shrink_0().child(
+            div()
+                .id("eula-lang-dropdown-btn")
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .px(px(8.0))
+                .py(px(4.0))
+                .rounded(px(4.0))
+                .bg(rgb(COLOR_ROW))
+                .border_1()
+                .border_color(rgb(COLOR_BORDER))
+                .hover(|style| style.bg(rgb(COLOR_ROW_HOVER)))
+                .cursor_pointer()
+                .text_size(px(12.0))
+                .text_color(rgb(COLOR_TEXT))
+                .child(lang.display_name())
+                .child(
+                    div()
+                        .text_size(px(10.0))
+                        .text_color(rgb(COLOR_LABEL))
+                        .child(arrow),
+                )
+                .on_click(cx.listener(|this, _event, _window, cx| {
+                    this.lang_menu_open = !this.lang_menu_open;
+                    cx.notify();
+                })),
+        );
+
+        if self.lang_menu_open {
+            let mut menu = div()
+                .absolute()
+                .bottom(px(30.0))
+                .left(px(0.0))
+                .min_w(px(120.0))
+                .flex()
+                .flex_col()
+                .p(px(4.0))
+                .gap(px(2.0))
+                .rounded(px(4.0))
+                .bg(rgb(COLOR_ROW))
+                .border_1()
+                .border_color(rgb(COLOR_LABEL));
+
+            for opt in Language::ordered_for_system(self.system_language) {
+                let selected = opt == self.language;
+                menu = menu.child(
+                    div()
+                        .id(SharedString::from(format!("eula-lang-opt-{}", opt.code())))
+                        .w_full()
+                        .px(px(8.0))
+                        .py(px(5.0))
+                        .rounded(px(3.0))
+                        .bg(rgb(if selected { COLOR_SELECTED } else { COLOR_ROW }))
+                        .hover(|style| {
+                            style.bg(rgb(if selected {
+                                COLOR_SELECTED
+                            } else {
+                                COLOR_ROW_HOVER
+                            }))
+                        })
+                        .cursor_pointer()
+                        .text_size(px(12.0))
+                        .font_weight(if selected {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(rgb(COLOR_TEXT))
+                        .child(opt.display_name())
+                        .on_click(cx.listener(move |this, _event, window, cx| {
+                            this.lang_menu_open = false;
+                            if this.language != opt {
+                                this.language = opt;
+                                set_active_locale(opt);
+                                this.needs_scrollbar_refresh = true;
+                                if let Some(cb) = this.on_language_change.take() {
+                                    cb(opt, this, window, cx);
+                                    this.on_language_change = Some(cb);
+                                }
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
+            lang_control = lang_control.child(menu);
+        }
+
+        let mut body = div()
+            .id("eula-scroll-content")
+            .w_full()
+            .flex_1()
+            .min_h(px(0.0))
+            .overflow_y_scroll()
+            .track_scroll(&self.eula_scroll_handle)
+            .pr(px(8.0))
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .w_full()
+                    .p(px(10.0))
+                    .rounded(px(6.0))
+                    .bg(rgb(COLOR_ROW))
+                    .border_1()
+                    .border_color(rgb(COLOR_BORDER))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(COLOR_LABEL))
+                            .child(SharedString::from(lang.eula_license_heading())),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(rgb(COLOR_TEXT))
+                            .child(SharedString::from(lang.eula_license_body())),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(14.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(COLOR_WARNING))
+                    .child(SharedString::from(lang.eula_disclaimer_heading())),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .p(px(10.0))
+                    .rounded(px(6.0))
+                    .bg(rgb(COLOR_ROW))
+                    .border_1()
+                    .border_color(rgb(COLOR_ERROR))
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(COLOR_ERROR))
+                    .child(SharedString::from(lang.eula_warning_lead())),
+            );
+
+        for p in lang.eula_intro_paragraphs() {
+            body = body.child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(rgb(COLOR_TEXT))
+                    .child(SharedString::from(p)),
+            );
+        }
+
+        body = body
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(COLOR_LABEL))
+                    .child(SharedString::from(lang.eula_risks_heading())),
+            )
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(rgb(COLOR_TEXT))
+                    .child(SharedString::from(lang.eula_risks_intro())),
+            );
+
+        for item in lang.eula_risk_items() {
+            body = body.child(
+                div()
+                    .pl(px(8.0))
+                    .text_size(px(12.0))
+                    .text_color(rgb(COLOR_TEXT))
+                    .child(SharedString::from(item)),
+            );
+        }
+
+        body = body.child(
+            div()
+                .text_size(px(13.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(COLOR_LABEL))
+                .child(SharedString::from(lang.eula_before_heading())),
+        );
+
+        for item in lang.eula_before_items() {
+            body = body.child(
+                div()
+                    .pl(px(8.0))
+                    .text_size(px(12.0))
+                    .text_color(rgb(COLOR_TEXT))
+                    .child(SharedString::from(item)),
+            );
+        }
+
+        body = body.child(
+            div()
+                .text_size(px(13.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(COLOR_LABEL))
+                .child(SharedString::from(lang.eula_liability_heading())),
+        );
+
+        for p in lang.eula_liability_paragraphs() {
+            body = body.child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(rgb(COLOR_TEXT))
+                    .child(SharedString::from(p)),
+            );
+        }
+
+        body = body.child(
+            div()
+                .text_size(px(12.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(COLOR_WARNING))
+                .child(SharedString::from(lang.eula_closing())),
+        );
+
+        let card = div()
+            .id("eula-modal-card")
+            .w_full()
+            .max_w(px(720.0))
+            .h_full()
+            .max_h(px(560.0))
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .p(px(20.0))
+            .rounded(px(8.0))
+            .bg(rgb(COLOR_PANEL))
+            .border_2()
+            .border_color(rgb(COLOR_WARNING))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(15.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(COLOR_WARNING))
+                    .child(SharedString::from(lang.eula_modal_title())),
+            )
+            .child(body)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.0))
+                    .pt(px(8.0))
+                    .border_t_1()
+                    .border_color(rgb(COLOR_BORDER))
+                    .child(lang_control)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(10.0))
+                            .child(self.render_button(
+                                "eula-decline-btn",
+                                lang.eula_decline(),
+                                false,
+                                |this, window, cx| {
+                                    if let Some(cb) = this.on_quit.take() {
+                                        cb(this, window, cx);
+                                        this.on_quit = Some(cb);
+                                    }
+                                },
+                                cx,
+                            ))
+                            .child(self.render_button(
+                                "eula-accept-btn",
+                                lang.eula_accept(),
+                                false,
+                                |this, window, cx| {
+                                    if let Some(cb) = this.on_accept_eula.take() {
+                                        cb(this, window, cx);
+                                        this.on_accept_eula = Some(cb);
+                                    }
+                                },
+                                cx,
+                            )),
+                    ),
+            );
+
+        div()
+            .id("eula-modal-backdrop")
+            .absolute()
+            .inset_0()
+            .size_full()
+            .p(px(24.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgba(COLOR_MODAL_BACKDROP))
+            .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_this, _event, _window, cx| {
+                    cx.stop_propagation();
+                }),
+            )
+            .child(card)
+    }
+
     fn render_chipgenie_db_error_modal(
         &self,
         error: &str,
@@ -1628,7 +1966,9 @@ impl Render for ChipGenieView {
             root = root.child(self.render_toast(toast_id, toast_msg, cx));
         }
 
-        if let Some(ref err) = self.chipgenie_db_error {
+        if self.eula_required {
+            root = root.child(self.render_eula_modal(cx));
+        } else if let Some(ref err) = self.chipgenie_db_error {
             root = root.child(self.render_chipgenie_db_error_modal(err, cx));
         } else if self.needs_chips_db {
             root = root.child(self.render_db_setup_modal(cx));

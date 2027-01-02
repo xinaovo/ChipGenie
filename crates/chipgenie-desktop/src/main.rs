@@ -21,7 +21,7 @@ use chipgenie_nusb::{
     app_dir, chips_db_path, discover_valid_database, inspect_device_descriptors, is_mass_storage,
     list_devices, parse_usbfs_bus_addr, probe_device_info,
 };
-use chipgenie_ui::{ChipGenieView, Language, ProbeStatus};
+use chipgenie_ui::{set_active_locale, ChipGenieView, Language, ProbeStatus};
 use clap::Parser;
 use gpui::{
     px, size, App, AppContext, Bounds, Context, PathPromptOptions, QuitMode, Window, WindowBounds,
@@ -454,6 +454,7 @@ fn main() {
 
     let initial_prefs = load_preferences();
     let initial_lang = initial_prefs.effective_language();
+    set_active_locale(initial_lang);
     let initial_win_size = size(px(initial_prefs.window_width), px(initial_prefs.window_height));
 
     let startup_dbs = load_startup_databases(&args.db, initial_lang);
@@ -514,12 +515,20 @@ fn main() {
                     let state_for_drop = Rc::clone(&state_for_window);
                     let state_for_select_wdb = Rc::clone(&state_for_window);
                     let state_for_retry_db = Rc::clone(&state_for_window);
+                    let state_for_accept_eula = Rc::clone(&state_for_window);
 
                     entity.update(cx, |view, cx| {
-                        let (initial_missing, initial_cg_err) = {
+                        let (initial_eula_req, initial_missing, initial_cg_err) = {
                             let st = state_for_window.borrow();
-                            (st.needs_chips_db, st.chipgenie_db_error.clone())
+                            (
+                                !st.prefs.is_eula_accepted(),
+                                st.needs_chips_db,
+                                st.chipgenie_db_error.clone(),
+                            )
                         };
+                        if initial_eula_req {
+                            view.set_eula_required(true, cx);
+                        }
                         if initial_cg_err.is_some() {
                             view.set_chipgenie_db_error(initial_cg_err, cx);
                         }
@@ -528,6 +537,14 @@ fn main() {
                         }
                         view.set_on_quit(Box::new(|_view, _window, cx| {
                             cx.quit();
+                        }));
+                        view.set_on_accept_eula(Box::new(move |view, _window, cx| {
+                            {
+                                let mut st = state_for_accept_eula.borrow_mut();
+                                st.prefs.accept_eula();
+                                save_preferences(&st.prefs);
+                            }
+                            view.set_eula_required(false, cx);
                         }));
                         view.set_on_retry_chipgenie_db(Box::new(move |view, _window, cx| {
                             let lang = view.language();

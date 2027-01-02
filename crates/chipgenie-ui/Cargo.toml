@@ -11,3 +11,4 @@ workspace = true
 [dependencies]
 chipgenie-core = { path = "../chipgenie-core", default-features = false }
 gpui = { version = "=0.3.0", default-features = false }
+rust-i18n = "=4.2.4"

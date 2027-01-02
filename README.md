@@ -7,7 +7,12 @@ Clean-room Rust replacement for ChipGenius (CLI and GPUI desktop GUI).
 - Transport-agnostic `chipgenie-core` library with built-in `Chips.wdb` -> UTF-8
   TOML converter (`wdb.rs`, using `encoding_rs::GBK`)
 - High-contrast dark GPUI interface (`chipgenie-ui`): left USB device tree and
-  right categorized device info pane
+  right categorized device info pane, localized at compile time with `rust-i18n`
+  TOML files (`crates/chipgenie-ui/locales/`: `en`, `zh-CN`, `zh-TW`, `ru`,
+  `es`, `ja`, `ko`)
+- Licensed under **GNU GPL v2 (`GPL-2.0-only`)** (see [LICENSE](LICENSE));
+  first launch presents a License & Risk Notice modal and records
+  `"EULA": "accepted"` (default `"not-accepted"`) in `preferences.json`
 - ChipGenie does **not** distribute or embed ChipGenius's `Chips.wdb` or any
   database derived from it (`chips.toml`). Only ChipGenie's own
   `data/chipgenie.toml` is embedded at compile time via
@@ -252,7 +257,9 @@ crates/chipgenie-nusb/
 crates/chipgenie-cli/
   main.rs        # clap CLI frontend (list, info, decode-db, convert-wdb)
 crates/chipgenie-ui/
-  lib.rs         # high-contrast GPUI desktop view (tree, info, WDB import prompt)
+  lib.rs         # high-contrast GPUI desktop view (tree, info, modals)
+  i18n.rs        # rust-i18n TOML helpers and locale detection
+  locales/       # compile-time TOML translations (en, zh-CN, zh-TW, ru, es, ja, ko)
 crates/chipgenie-desktop/
   main.rs        # GPUI desktop app entrypoint
   prefs.rs       # saved UI preferences (in OS config dir)
