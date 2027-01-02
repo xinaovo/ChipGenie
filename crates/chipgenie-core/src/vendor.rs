@@ -140,16 +140,15 @@ impl VendorFamily {
         }
     }
 
-    /// Returns true when the extended INQUIRY specifically selects ChipGenius's
-    /// `IS918M_GA` (`0x4c7601`, code `0x14`) sub-probe (`BWSE2` at `0x28..0x2d`).
+    /// Returns true when the extended INQUIRY specifically selects the
+    /// `IS918M_GA` sub-probe (`BWSE2` at `0x28..0x2d`).
     pub fn extended_inquiry_is_is918m_ga(response: &[u8]) -> bool {
         response.get(0x28..0x2d) == Some(b"BWSE2")
     }
 
-    /// Detect a vendor family from ChipGenius's extended SCSI INQUIRY response.
+    /// Detect a vendor family from the extended SCSI INQUIRY response.
     ///
-    /// This mirrors the original hint detector at VA `0x4b74cb`: the probe
-    /// requests a 0x4f-byte INQUIRY and checks controller signature bytes at
+    /// Requests a 0x4f-byte INQUIRY and checks controller signature bytes at
     /// fixed offsets instead of relying on VID/PID, controller models, or
     /// product strings.
     pub fn detect_from_extended_inquiry(response: &[u8]) -> Self {

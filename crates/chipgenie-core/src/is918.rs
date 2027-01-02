@@ -154,7 +154,7 @@ pub fn parse_is918_asolid_page0(
     Ok((model.to_string(), nand_type))
 }
 
-/// Parse the 512-byte response of the IS918_BW command (`0x4ba5a3`).
+/// Parse the 512-byte response of the IS918_BW command.
 pub fn parse_is918_bw_response(resp: &[u8]) -> Result<Is918Probe, Is918Error> {
     if resp.len() < 0xA0 {
         return Err(Is918Error::ShortResponse {
@@ -201,7 +201,7 @@ pub fn parse_is918_bw_response(resp: &[u8]) -> Result<Is918Probe, Is918Error> {
     })
 }
 
-/// Parse the 512-byte command-1 info response of IS918M_GA (`0x4c7601`).
+/// Parse the 512-byte command-1 info response of IS918M_GA.
 pub fn parse_is918m_ga_info(resp: &[u8]) -> Result<(String, Option<String>), Is918Error> {
     if resp.len() < 0x10 {
         return Err(Is918Error::ShortResponse {
@@ -230,7 +230,7 @@ pub fn parse_is918m_ga_info(resp: &[u8]) -> Result<(String, Option<String>), Is9
     Ok((model.to_string(), firmware))
 }
 
-/// Parse the 512-byte command-2 flash response of IS918M_GA (`0x4c7601`).
+/// Parse the 512-byte command-2 flash response of IS918M_GA.
 pub fn parse_is918m_ga_flash(resp: &[u8]) -> Result<(Vec<Vec<u8>>, u32, u32), Is918Error> {
     if resp.len() < 0x20 {
         return Err(Is918Error::ShortResponse {
@@ -255,7 +255,7 @@ pub fn parse_is918m_ga_flash(resp: &[u8]) -> Result<(Vec<Vec<u8>>, u32, u32), Is
     Ok((flash_ids, valid_count, 1))
 }
 
-/// Execute the IS918_BW probe (`0x4ba5a3`).
+/// Execute the IS918_BW probe.
 pub async fn probe_is918_bw<T: UsbTransport>(
     bot: &mut Bot,
     transport: &mut T,
@@ -275,7 +275,7 @@ pub async fn probe_is918_bw<T: UsbTransport>(
     parse_is918_bw_response(&resp)
 }
 
-/// Execute the IS918M_GA probe (`0x4c7601`).
+/// Execute the IS918M_GA probe.
 pub async fn probe_is918m_ga<T: UsbTransport>(
     bot: &mut Bot,
     transport: &mut T,

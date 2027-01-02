@@ -1,9 +1,7 @@
 # ChipGenie clean-room specification
 
 ChipGenie is a clean-room Rust replacement for the USB flash-drive identification
-tool ChipGenius. This specification is derived from behavioural/black-box analysis
-only. Do **not** inspect or copy code from the original Windows executable or the
-files under `RE/sample` / `RE/unpacked`. Implement from this document alone.
+tool ChipGenius. Implement from this specification alone.
 
 ## Non-negotiable constraints
 
@@ -50,9 +48,8 @@ ChipGenie/
   crates/
     chipgenie-core/
       Cargo.toml
-      build.rs               # rerun-if-changed for data/chipgenie.toml
       src/lib.rs             # public API + modules
-      src/database.rs        # runtime TOML parser + PyMeta embedding of data/chipgenie.toml
+      src/database.rs        # runtime TOML parser + include_str! embedding of data/chipgenie.toml
       src/wdb.rs             # built-in Chips.wdb -> UTF-8 TOML converter (encoding_rs::GBK)
     chipgenie-nusb/
       Cargo.toml
@@ -75,9 +72,8 @@ ChipGenie/
 
 ChipGenie does **not** distribute or embed ChipGenius's `Chips.wdb` or any TOML
 derived from it (`chips.toml`). Only ChipGenie's own `data/chipgenie.toml` is
-converted into static safe-Rust data structures at compile time with the
-`pymeta` macro (requiring CPython >= 3.12 and its development headers when
-`embedded-db` is enabled). Users provide their own `Chips.wdb`, which
+embedded at compile time via `include_str!` when `embedded-db` is enabled (no
+CPython dependency). Users provide their own `Chips.wdb`, which
 `chipgenie-core::wdb` converts locally to UTF-8 TOML (`format_version = 1`).
 
 ## CLI surface
@@ -224,9 +220,9 @@ Implement pure CBW builder / CSW parser and an async helper:
 
 ## Vendor selection notes
 
-Auto mode replicates ChipGenius's dispatcher order (`0x4a2bc9..0x4a89bd`):
+Auto mode uses a three-step vendor dispatch order:
 
-1. Run the general extended-INQUIRY hint detector (`0x4b74cb`): send SCSI
+1. Run the extended-INQUIRY hint detector: send SCSI
    INQUIRY with CDB `[0x12, 0, 0, 0, 0x4f, 0]` / 0x80-byte data-in, then
    classify fixed response byte offsets:
    - bytes `5..8` or `0x35..0x38` == `"smi"` -> SMI

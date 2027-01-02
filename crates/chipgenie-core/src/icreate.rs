@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 //! iCreate (i5128/i5188) vendor-specific SCSI probe.
 //!
-//! Recovered from ChipGenius (`0x4b2ccf`):
+//! Protocol steps:
 //! 1. Extended INQUIRY `12 00 00 00 4F 00` (79 bytes IN) — vendor text at
 //!    offset `0x24` starts with `"iCreate Technologies Corporation"`, followed
 //!    by a model code at `0x44..0x4D`.

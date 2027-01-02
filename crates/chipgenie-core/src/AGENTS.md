@@ -21,5 +21,5 @@ Inherits `../AGENTS.md`.
 - **Capacity rule:** NAND-derived capacity only (`nand_capacity_mb(prefix) *
   ce_count * channel_factor`); NEVER use SCSI reported capacity in the flash
   line or flash capacity field.
-- `database.rs` contains the only PyMeta compile-time macro usage; static data
-  uses `Cow::Borrowed`, runtime external DB loading uses `Cow::Owned`.
+- `database.rs` embeds `data/chipgenie.toml` with `include_str!` and lazily
+  parses it via `OnceLock`; runtime external DB loading uses `Cow::Owned`.

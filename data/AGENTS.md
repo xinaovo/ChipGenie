@@ -13,8 +13,8 @@ Inherits `../AGENTS.md`.
   TOML derived from it (`chips.toml`).
 - Keep `chipgenie.toml` valid UTF-8 TOML with `format_version = 1`, `date =
   "YYYY-MM-DD"`, `[[usb]]` rows, and optional `[[flash]]` rows.
-- `chipgenie.toml` is parsed by the PyMeta macro at compile time; schema errors
-  fail the Rust build. `build.rs` tracks this file for rebuilds.
+- `chipgenie.toml` is embedded via `include_str!` and validated on load; keep
+  schema valid before building or packaging.
 - Users generate their local `chips.toml` from their own `Chips.wdb` via the
   built-in converter (desktop drag-and-drop / file picker or
   `chipgenie convert-wdb <Chips.wdb>`).

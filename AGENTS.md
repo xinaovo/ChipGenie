@@ -21,17 +21,15 @@ packaging scripts, and optional offline legacy converter.
   cargo test --offline --workspace
   cargo build --offline --workspace
   ```
-- Desktop default builds require CPython >= 3.12 with development headers
-  because PyMeta converts `data/chipgenie.toml` at compile time; pass
+- Default builds embed `data/chipgenie.toml` via `include_str!`; pass
   `--no-default-features` to skip the embedded database.
 
 ## Database rules
 
 - Never distribute, commit, embed, or package ChipGenius's `Chips.wdb` or any
   file derived from it (`chips.toml`).
-- Only ChipGenie's own `data/chipgenie.toml` is embedded at compile time by the
-  PyMeta macro in `crates/chipgenie-core/src/database.rs`; `build.rs` tracks
-  `data/chipgenie.toml` so edits trigger re-expansion.
+- Only ChipGenie's own `data/chipgenie.toml` is embedded at compile time via
+  `include_str!` in `crates/chipgenie-core/src/database.rs`.
 - The built-in Rust converter in `crates/chipgenie-core/src/wdb.rs` (using
   `encoding_rs::GBK`) converts a user-supplied `Chips.wdb` locally to UTF-8
   TOML (`format_version = 1`).

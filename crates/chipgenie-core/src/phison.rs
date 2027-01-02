@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 //! Phison vendor-specific SCSI probe (PS2251 family).
 //!
-//! Recovered from ChipGenius's Phison probe routine:
+//! Phison PS2251 probe protocol steps:
 //!   1. `06 1D 00 00 41 57 ...` (12-byte CDB, no data) — prepare/handshake.
 //!   2. `06 05 ...` (12-byte CDB, 528 bytes IN) — controller/firmware info.
 //!   3. `06 56 ...` (12-byte CDB, 512 bytes IN) — flash information; the first

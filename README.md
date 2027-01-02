@@ -15,9 +15,8 @@ Clean-room Rust replacement for ChipGenius (CLI and GPUI desktop GUI).
   `"EULA": "accepted"` (default `"not-accepted"`) in `preferences.json`
 - ChipGenie does **not** distribute or embed ChipGenius's `Chips.wdb` or any
   database derived from it (`chips.toml`). Only ChipGenie's own
-  `data/chipgenie.toml` is embedded at compile time via
-  [PyMeta](https://github.com/shBLOCK/pymeta) (CPython >= 3.12 required when
-  building with default features)
+  `data/chipgenie.toml` is embedded at compile time via `include_str!` when
+  building with the default `embedded-db` feature (no CPython required)
 - On startup, ChipGenie checks both for a valid converted `chips.toml` (if
   missing or invalid, the desktop app prompts the user to drag and drop or
   select `Chips.wdb` and converts it locally) and for ChipGenie's own
@@ -42,7 +41,7 @@ Clean-room Rust replacement for ChipGenius (CLI and GPUI desktop GUI).
   - SiliconGo / Yeestor (`A1`, `A5`)
   - Netac (`F5 01`, `F5 09`, `F5 00`)
   - extensible `VendorFamily`/`VendorProbeResult` framework for more families
-- Auto vendor detection follows ChipGenius's dispatcher (`0x4a2bc9..0x4a89bd`):
+- Auto vendor detection uses a three-step order:
   1. issue an extended SCSI INQUIRY (`12 00 00 00 4f 00`) first and classify
      controller signatures at fixed response byte offsets (`smi` at `5..8` or
      `0x35..0x38`, SPECF/BWSE1/BWSE2, APPOTECH, Phison/iCreate/SSS/ITE
@@ -53,11 +52,10 @@ Clean-room Rust replacement for ChipGenius (CLI and GPUI desktop GUI).
   3. otherwise walk ChipGenius's ordered fallback cascade (`Micov`,
      `Chipsbank`, `Alcor`, `SiliconGo`, `Skymedi`, `Innostor`, `Netac`,
      `FirstChip`), stopping at the first probe that succeeds
-- Flash `Total Capacity` is always derived from NAND info (ChipGenius's
-  `0x423ca7` device-code capacity table × CE count × channel factor), never
-  from SCSI `READ CAPACITY`. Reported capacity is kept separately as diagnostic
-  data for detecting fake-capacity drives; unknown NAND capacity is shown as
-  `Unknown`
+- Flash `Total Capacity` is always derived from NAND info (device-code
+  capacity table × CE count × channel factor), never from SCSI `READ CAPACITY`.
+  Reported capacity is kept separately as diagnostic data for detecting
+  fake-capacity drives; unknown NAND capacity is shown as `Unknown`
 
 ## Why TOML instead of SQLite?
 
@@ -66,29 +64,24 @@ and read-only at runtime. TOML is a better fit than SQLite here:
 
 - plain UTF-8 text: reviewable, diffable, easy to edit and merge
 - no native SQLite dependency/unsafe FFI; portable to WASM/WebUSB builds
-- converted at compile time by the PyMeta macro into `&'static` arrays/strings
-  (`Cow::Borrowed`) with no runtime TOML parsing or heap allocation for the
-  embedded fallback; external files can still be loaded at runtime
+- embedded at compile time with `include_str!` and parsed once lazily via
+  `OnceLock` when `embedded-db` is enabled; external files can still be loaded
+  at runtime
 - no schema migration/query engine overhead for a small lookup table
 
 ## Build and test
 
-Building with the default `embedded-db` feature runs PyMeta, which embeds
-CPython to convert `data/chips.toml` into Rust static data at compile time. You
-need CPython **>= 3.12** and its development headers/library (PyO3 links against
-it). The `build.rs` script declares `data/chips.toml` as a build input, and
-invalid database rows fail compilation.
+Building with the default `embedded-db` feature embeds `data/chipgenie.toml`
+directly into the binary using pure Rust (`include_str!`).
 
 ```bash
 cd ChipGenie
-python3 --version   # must be >= 3.12
 cargo build --offline
 cargo test --offline
 ```
 
-To build **without** the embedded database (no PyMeta/CPython required at build
-time; requires an external `chips.toml` via `--db` or one of the default search
-paths at runtime):
+To build **without** the embedded database (requires an external
+`chipgenie.toml` next to the executable or via `--db` at runtime):
 
 ```bash
 cd ChipGenie
@@ -230,9 +223,8 @@ claiming it and reattaches it on every exit path.
 
 ```
 crates/chipgenie-core/
-  build.rs       # tracks data/chipgenie.toml so PyMeta re-expands on changes
   transport.rs   # UsbTransport async trait (control_in / bulk_out / bulk_in / clear_halt)
-  database.rs    # UTF-8 TOML parser, PyMeta embedding of data/chipgenie.toml, lookups
+  database.rs    # UTF-8 TOML parser, include_str! embedding of data/chipgenie.toml, lookups
   wdb.rs         # built-in Chips.wdb -> UTF-8 TOML converter (encoding_rs::GBK)
   bot.rs         # CBW/CSW framing, stall recovery, SCSI commands
   alcor.rs       # Alcor response parsing, chip-code map, vendor probe
@@ -279,5 +271,4 @@ Only `chipgenie-nusb` (used by `chipgenie-cli` and `chipgenie-desktop`) knows
 about `nusb`/OS USB details. Protocol framing, WDB conversion, TOML database
 logic, matching, and rendering stay transport-agnostic inside `chipgenie-core`.
 
-See `SPEC.md` for the original clean-room behaviour specification and
-`../RE/VENDOR_PROBES.md` for reverse-engineering notes on the vendor protocols.
+See `SPEC.md` for the specification and behaviour notes.

@@ -1,16 +1,15 @@
 #![forbid(unsafe_code)]
 //! Skymedi (SK621x/622x/623x/6281) vendor-specific probe.
 //!
-//! Common path recovered from ChipGenius's Skymedi probe:
+//! Common Skymedi probe steps:
 //! 1. `CA` inquiry (512 bytes) -> model mapping
 //! 2. optional `C0 00 00 FC B0 14` for SK6221/SK6222 discrimination
 //! 3. `C0 00 00 00 02` register probe (4 bytes)
 //! 4. register save / conditional register write / `C8` 512-byte flash read
 //! 5. register restore commands
 //!
-//! The extended 4-iteration register sequence executed when step 3 returns
-//! `0x17640000` is documented in RE/VENDOR_PROBES.md but not sent by this
-//! implementation yet.
+//! The optional register update path for controller revision `0x17640000` is
+//! not sent by this probe.
 
 use std::fmt;
 

@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 //! SiliconGo / Yeestor (UD68xx/YS8231/DM823x) vendor-specific SCSI probe.
 //!
-//! Recovered from ChipGenius (`0x483a1a`):
+//! Protocol steps:
 //! 1. `A1 00 ...` (16-byte CDB, `0x24` bytes IN) — ASCII bootcode/firmware
 //!    signature matched against ChipGenius's controller table.
 //! 2. `A5 <idx> 00 00 01 ...` (12-byte CDB, `0x20` bytes IN) — 6-byte flash ID

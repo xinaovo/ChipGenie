@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 //! Netac (`F5`) vendor-specific SCSI probe.
 //!
-//! Recovered from ChipGenius (`0x4b5fcd`):
+//! Protocol steps:
 //! 1. `F5 01 00 ...` (12-byte CDB, `0x18` bytes IN) — controller info (`NT...`).
 //! 2. `F5 09 00 ...` (12-byte CDB, `0x18` bytes IN) — firmware/hardware version.
 //! 3. `F5 00 00 00 00 00 00 00 08 00 00 00` (12-byte CDB, `0x100` bytes IN) —

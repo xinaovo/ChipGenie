@@ -18,20 +18,19 @@ future WebUSB backend.
   response parsing. Keep constants, parsers, and synthetic/captured-vector tests
   alongside the implementation.
 - `vendor.rs` — `VendorFamily` detection/selection and unified
-  `VendorProbeResult`. Auto detection uses the VID/PID database row first, then
-  ChipGenius's extended SCSI INQUIRY signature detector (`0x4b74cb`): bytes
-  `5..8` or `0x35..0x38 == "smi"`, bytes `0x28..0x2d` for SPECF/BWSE1/BWSE2,
-  bytes `0x24..0x2c` for APPOTECH/Phison/iCreate/SSS/ITE signatures. Keep this
-  general; do not add controller-specific or product-string hacks.
+  `VendorProbeResult`. Auto detection runs the extended SCSI INQUIRY signature
+  detector first: bytes `5..8` or `0x35..0x38 == "smi"`, bytes `0x28..0x2d` for
+  SPECF/BWSE1/BWSE2, bytes `0x24..0x2c` for APPOTECH/Phison/iCreate/SSS/ITE
+  signatures. Keep this general; do not add controller-specific or
+  product-string hacks.
 - `probe.rs` — orchestrates INQUIRY, READ CAPACITY, extended-INQUIRY vendor
   detection, flash DB lookup, NAND-derived capacity, CE/channel labels, and
   report assembly.
 - `report.rs` — JSON-serializable result types and ChipGenius-style text/JSON
   rendering. Preserve output labels/field names expected by tests/docs.
 - `database.rs` — structs, UTF-8 TOML parser/validation/lookups for external
-  `--db`, and PyMeta compile-time generation of the embedded database. Do not
+  `--db`, and `include_str!` embedding of `data/chipgenie.toml`. Do not
   introduce WDB/GBK handling here.
-- `build.rs` — declares `../../data/chips.toml` as a rebuild input for PyMeta.
 
 ## Constraints
 
@@ -42,7 +41,6 @@ future WebUSB backend.
   info (flash ID capacity table × CE count × channel factor). NEVER fall back to
   SCSI READ CAPACITY / `reported_capacity`; keep `reported_capacity` only as a
   separate diagnostic for fake-drive detection. Unknown NAND capacity -> `Unknown`.
-- Record hardware-validated protocol details and assumptions in
-  `RE/VENDOR_PROBES.md` and `ChipGenie/SPEC.md`.
+- Record hardware-validated protocol details and assumptions in `SPEC.md`.
 - Add unit/mock-transport tests for fixes; hardware-specific captures are best
   kept as compact synthetic vectors in tests.

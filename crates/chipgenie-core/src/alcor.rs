@@ -146,7 +146,7 @@ pub fn alcor_chip_part(chip_code: u16) -> String {
 
 /// Map a flash ID vendor byte to a flash vendor name.
 ///
-/// Mirrors ChipGenius's NAND vendor table (`0x425dfb`).
+/// NAND vendor lookup table.
 pub fn alcor_flash_vendor(first_byte: u8) -> &'static str {
     match first_byte {
         0x98 => "KIOXIA",

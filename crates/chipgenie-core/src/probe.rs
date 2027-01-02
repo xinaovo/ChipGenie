@@ -107,9 +107,8 @@ pub struct DeviceDetails {
 
 /// Per-chip (per-CE) NAND capacity in MiB, keyed by 8-hex flash ID prefix.
 ///
-/// Mirrors ChipGenius's NAND device-code table (`0x423ca7`), which keys mainly
-/// on byte 1 (`Mid$(flash_id, 3, 2)`) with a few sub-checks on byte 0 and
-/// bytes 2..4. The total capacity is always derived from NAND data
+/// Keyed mainly on byte 1 (`Mid$(flash_id, 3, 2)`) with a few sub-checks on
+/// byte 0 and bytes 2..4. The total capacity is always derived from NAND data
 /// (`per_chip * CE * channel`); it must never fall back to SCSI READ CAPACITY
 /// because that is controlled by the drive firmware and is unreliable when
 /// detecting fake-capacity drives.
@@ -671,7 +670,7 @@ async fn run_vendor_probe<T: UsbTransport>(
     }
 }
 
-/// Build ChipGenius's ordered fallback cascade (`0x4a34cd`..`0x4a878b`).
+/// Ordered vendor fallback probe cascade.
 fn chipgenius_fallback_candidates(
     details: &DeviceDetails,
     inquiry: Option<&InquiryInfo>,
@@ -769,7 +768,7 @@ pub async fn probe_device_with_options<T: UsbTransport>(
                     let mut tried: Vec<VendorFamily> = Vec::new();
                     let mut primary_error: Option<String> = None;
 
-                    // 1. ChipGenius runs extended INQUIRY (0x4b74cb) first.
+                    // 1. Run extended INQUIRY signature detection first.
                     if let Ok(response) =
                         scsi_extended_inquiry(&mut bot, transport, ep_out, ep_in).await
                     {
@@ -815,7 +814,7 @@ pub async fn probe_device_with_options<T: UsbTransport>(
                         }
                     }
 
-                    // 3. Otherwise walk ChipGenius's fallback cascade (0x4a34cd..0x4a878b).
+                    // 3. Otherwise walk the ordered fallback cascade.
                     if vendor_result.is_none() {
                         for candidate in
                             chipgenius_fallback_candidates(details, inquiry.as_ref())

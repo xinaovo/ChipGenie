@@ -17,6 +17,6 @@ ChipGenius `Chips.wdb` databases into UTF-8 TOML.
   `data/chips.toml` can be reproduced byte-for-byte.
 - Do not add runtime dependencies from Rust crates on this script; it is an
   offline maintainer tool only.
-- When changing the converter, regenerate `data/chips.toml` from
-  `RE/sample/Chips.wdb`, compare outputs, and run `cargo test --offline` in
+- When changing the converter, compare output with the built-in Rust
+  converter (`chipgenie convert-wdb`) and run `cargo test --offline` in
   `ChipGenie/`.

@@ -2,7 +2,7 @@
 //! Transport-agnostic core for ChipGenie.
 //!
 //! All protocol framing, UTF-8 TOML database parsing, `Chips.wdb` conversion,
-//! PyMeta compile-time embedding of `data/chipgenie.toml`, device probing,
+//! compile-time embedding of `data/chipgenie.toml`, device probing,
 //! result types, and human/JSON rendering live here.
 
 pub mod alcor;

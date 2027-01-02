@@ -9,9 +9,9 @@
 use std::borrow::Cow;
 use std::fmt;
 use std::path::Path;
-
 #[cfg(feature = "embedded-db")]
-use pymeta::pymeta_func;
+use std::sync::OnceLock;
+
 use serde::Deserialize;
 
 /// Error returned while loading or validating a TOML database.
@@ -121,139 +121,17 @@ pub struct Database {
     pub flash_entries: Cow<'static, [FlashEntry]>,
 }
 
-/// Convert ChipGenie's own `data/chipgenie.toml` into Rust static data at
-/// compile time.
-///
-/// The TOML is parsed and validated by Python's `tomllib` inside the PyMeta
-/// procedural macro; invalid data fails the Rust build instead of the runtime.
-/// `build.rs` declares `data/chipgenie.toml` as a build input so edits trigger
-/// re-expansion. ChipGenius's `chips.toml` is never embedded.
 #[cfg(feature = "embedded-db")]
-#[pymeta_func]
-embedded_database! {
-    import os;
-    import re;
-    import tomllib;
-    from pathlib import Path;
+const EMBEDDED_CHIPGENIE_TOML: &str = include_str!("../../../data/chipgenie.toml");
 
-    db_path = (Path(os.getenv("CARGO_MANIFEST_DIR")) / "../../data/chipgenie.toml").resolve();
-
-    def load_one(path):{
-        handle = open(path, "rb");
-        loaded = tomllib.load(handle);
-        handle.close();
-        fv = loaded.get("format_version");
-        if fv != 1:{
-            raise ValueError("unsupported database format_version " + repr(fv) + " (expected 1)");
-        }
-        dt = loaded.get("date");
-        if not isinstance(dt, str) or re.fullmatch("[0-9]{4}-[0-9]{2}-[0-9]{2}", dt) is None:{
-            raise ValueError("invalid database date " + repr(dt) + " (expected YYYY-MM-DD)");
-        }
-        u_rows = [];
-        for entry in loaded.get("usb", []):{
-            vid = entry["vid"];
-            pid = entry["pid"];
-            if not isinstance(vid, str) or not isinstance(pid, str) or vid.strip() == "" or pid.strip() == "":{
-                raise ValueError("USB entry is missing vid or pid");
-            }
-            u_rows.append({
-                "vid": vid,
-                "pid": pid,
-                "chip_vendor": entry.get("chip_vendor", ""),
-                "chip_model": entry.get("chip_model", ""),
-                "brand_vendor": entry.get("brand_vendor", ""),
-                "description": entry.get("description", ""),
-                "tool_version": entry.get("tool_version", ""),
-            });
-        }
-        allowed_kinds = {"SLC", "MLC", "TLC", "QLC"};
-        f_rows = [];
-        for entry in loaded.get("flash", []):{
-            raw_flash_id = entry["flash_id"];
-            prefix = raw_flash_id.strip().upper();
-            if len(prefix) != 8 or re.fullmatch("[0-9A-F]{8}", prefix) is None:{
-                raise ValueError("invalid flash_id " + repr(raw_flash_id) + " (expected 8 hex digits)");
-            }
-            kind = entry["kind"];
-            if kind not in allowed_kinds:{
-                raise ValueError("invalid flash kind " + repr(kind));
-            }
-            page_size = entry["page_size"];
-            if not isinstance(page_size, str) or page_size.strip() == "":{
-                raise ValueError("flash " + prefix + " has empty page_size");
-            }
-            raw_parts = entry["parts"];
-            if len(raw_parts) == 0:{
-                raise ValueError("flash " + prefix + " has no parts");
-            }
-            parts = [];
-            for raw_part in raw_parts:{
-                ce = raw_part["ce"];
-                part_number = raw_part["part"];
-                if not isinstance(ce, int) or isinstance(ce, bool) or ce < 0 or ce > 4294967295:{
-                    raise ValueError("flash " + prefix + " has invalid CE count");
-                }
-                if not isinstance(part_number, str) or part_number.strip() == "":{
-                    raise ValueError("flash " + prefix + " has an empty part number");
-                }
-                parts.append({"ce": ce, "part": part_number});
-            }
-            part_text = "#".join("[" + str(part["ce"]) + "CE]" + part["part"] for part in parts);
-            raw_line = prefix + kind + "-" + page_size + " " + part_text;
-            f_rows.append({
-                "prefix": prefix,
-                "kind": kind,
-                "page_size": page_size,
-                "parts": parts,
-                "raw_line": raw_line,
-            });
-        }
-        return (dt, u_rows, f_rows);
-    }
-
-    date, usb_rows, flash_rows = load_one(db_path);
-
-    return {{
-        static EMBEDDED_DATABASE: Database = Database {
-            header_date: Cow::Borrowed($lit(date)$),
-            usb_entries: Cow::Borrowed(&[
-                $for row in usb_rows:{
-                    UsbEntry {
-                        vid: Cow::Borrowed($lit(row["vid"])$),
-                        pid: Cow::Borrowed($lit(row["pid"])$),
-                        chip_vendor: Cow::Borrowed($lit(row["chip_vendor"])$),
-                        chip_model: Cow::Borrowed($lit(row["chip_model"])$),
-                        brand_vendor: Cow::Borrowed($lit(row["brand_vendor"])$),
-                        description_or_note: Cow::Borrowed($lit(row["description"])$),
-                        tool_version: Cow::Borrowed($lit(row["tool_version"])$),
-                    },
-                }
-            ]),
-            flash_entries: Cow::Borrowed(&[
-                $for row in flash_rows:{
-                    FlashEntry {
-                        prefix: Cow::Borrowed($lit(row["prefix"])$),
-                        kind: Cow::Borrowed($lit(row["kind"])$),
-                        page_size: Cow::Borrowed($lit(row["page_size"])$),
-                        parts: Cow::Borrowed(&[
-                            $for part in row["parts"]:{
-                                FlashPart {
-                                    ce_count: $part["ce"]$,
-                                    part_number: Cow::Borrowed($lit(part["part"])$),
-                                },
-                            }
-                        ]),
-                        raw_line: Cow::Borrowed($lit(row["raw_line"])$),
-                    },
-                }
-            ]),
-        };
-    }};
+#[cfg(feature = "embedded-db")]
+fn embedded_database_ref() -> &'static Database {
+    static EMBEDDED: OnceLock<Database> = OnceLock::new();
+    EMBEDDED.get_or_init(|| {
+        parse_toml_database(EMBEDDED_CHIPGENIE_TOML)
+            .expect("embedded data/chipgenie.toml must be valid")
+    })
 }
-
-#[cfg(feature = "embedded-db")]
-embedded_database!();
 
 impl Database {
     /// Load and validate a UTF-8 TOML database from disk.
@@ -311,11 +189,11 @@ impl Database {
 
     /// Return ChipGenie's own database embedded at compile time.
     ///
-    /// The data is generated by PyMeta from `data/chipgenie.toml` only; no
+    /// Embedded directly from `data/chipgenie.toml` with `include_str!`; no
     /// ChipGenius database rows are embedded.
     #[cfg(feature = "embedded-db")]
     pub fn embedded() -> Self {
-        EMBEDDED_DATABASE.clone()
+        embedded_database_ref().clone()
     }
 
     /// Find a USB row for `vid`/`pid`.
@@ -628,9 +506,6 @@ chip_vendor = "Second"
     #[test]
     fn embedded_database_contains_only_chipgenie_data() {
         let db = Database::embedded();
-        assert!(matches!(db.usb_entries, Cow::Borrowed(_)));
-        assert!(matches!(db.flash_entries, Cow::Borrowed(_)));
-        assert!(matches!(db.header_date, Cow::Borrowed(_)));
         assert_eq!(
             db.match_usb("346D", "5678").unwrap().chip_vendor,
             "FirstChip"
