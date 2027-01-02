@@ -792,7 +792,13 @@ impl ChipGenieView {
                 .rounded(px(4.0))
                 .bg(rgb(COLOR_ROW))
                 .border_1()
-                .border_color(rgb(COLOR_LABEL));
+                .border_color(rgb(COLOR_LABEL))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|_this, _event: &MouseDownEvent, _window, cx| {
+                        cx.stop_propagation();
+                    }),
+                );
 
             for opt in Language::ordered_for_system(self.system_language) {
                 let selected = opt == self.language;
@@ -1505,7 +1511,13 @@ impl ChipGenieView {
                 .rounded(px(4.0))
                 .bg(rgb(COLOR_ROW))
                 .border_1()
-                .border_color(rgb(COLOR_LABEL));
+                .border_color(rgb(COLOR_LABEL))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|_this, _event: &MouseDownEvent, _window, cx| {
+                        cx.stop_propagation();
+                    }),
+                );
 
             for opt in Language::ordered_for_system(self.system_language) {
                 let selected = opt == self.language;
