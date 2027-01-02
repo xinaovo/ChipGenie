@@ -1194,7 +1194,6 @@ impl ChipGenieView {
             .bg(rgb(COLOR_PANEL))
             .border_2()
             .border_color(rgb(COLOR_LABEL))
-            .occlude()
             .child(
                 div()
                     .text_size(px(15.0))
@@ -1229,6 +1228,16 @@ impl ChipGenieView {
                             .bg(rgb(COLOR_ROW_HOVER))
                             .border_color(rgb(COLOR_ACCENT_MSC))
                     })
+                    .on_drop::<ExternalPaths>(cx.listener(
+                        |this, paths: &ExternalPaths, window, cx| {
+                            if let Some(path) = paths.paths().first().cloned() {
+                                if let Some(cb) = this.on_drop_wdb.take() {
+                                    cb(path, this, window, cx);
+                                    this.on_drop_wdb = Some(cb);
+                                }
+                            }
+                        },
+                    ))
                     .child(
                         div()
                             .text_size(px(13.0))

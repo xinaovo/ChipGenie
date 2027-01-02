@@ -24,6 +24,7 @@ pub const FORWARDED_ENV_VARS: &[&str] = &[
     "LC_ALL",
     "LC_MESSAGES",
     "CHIPGENIE_CONFIG_DIR",
+    "APPIMAGE",
 ];
 
 /// Parse the real UID from the contents of `/proc/self/status`.

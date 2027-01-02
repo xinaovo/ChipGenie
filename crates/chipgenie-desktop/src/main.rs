@@ -18,8 +18,8 @@ use std::time::Duration;
 
 use chipgenie_core::{convert_wdb_bytes, Database, VendorProbeSelection};
 use chipgenie_nusb::{
-    discover_valid_database, inspect_device_descriptors, is_mass_storage, list_devices,
-    parse_usbfs_bus_addr, probe_device_info,
+    chips_db_path, discover_valid_database, inspect_device_descriptors, is_mass_storage,
+    list_devices, parse_usbfs_bus_addr, probe_device_info,
 };
 use chipgenie_ui::{ChipGenieView, Language, ProbeStatus};
 use clap::Parser;
@@ -121,11 +121,10 @@ fn load_startup_databases(explicit: &[PathBuf], lang: Language) -> StartupDataba
         };
     }
 
-    let cfg_dir = prefs::config_dir();
     let mut warnings = Vec::new();
 
     // 1. Check for a valid converted ChipGenius TOML database (`chips.toml`).
-    let chips_db = match discover_valid_database("chips.toml", cfg_dir.as_deref()) {
+    let chips_db = match discover_valid_database("chips.toml") {
         Ok(Some((_path, db))) => Some(db),
         Ok(None) => None,
         Err((_path, err)) => {
@@ -135,8 +134,8 @@ fn load_startup_databases(explicit: &[PathBuf], lang: Language) -> StartupDataba
     };
     let needs_chips_db = chips_db.is_none();
 
-    // 2. Check for ChipGenie's own database (`chipgenie.toml`, external or embedded).
-    let chipgenie_db = match discover_valid_database("chipgenie.toml", cfg_dir.as_deref()) {
+    // 2. Check for ChipGenie's own database (`chipgenie.toml`, next to exe/AppImage or embedded).
+    let chipgenie_db = match discover_valid_database("chipgenie.toml") {
         Ok(Some((_path, db))) => Some(db),
         Ok(None) => {
             #[cfg(feature = "embedded-db")]
@@ -184,6 +183,62 @@ fn load_startup_databases(explicit: &[PathBuf], lang: Language) -> StartupDataba
     }
 }
 
+#[cfg(target_os = "linux")]
+fn is_running_as_root() -> bool {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| elevate::parse_real_uid(&s))
+        == Some(0)
+}
+
+#[cfg(target_os = "linux")]
+fn pick_wdb_with_linux_dialog() -> Result<Option<PathBuf>, String> {
+    let run_tool = |bin: &str, args: &[&str]| -> Option<Result<Option<PathBuf>, String>> {
+        let output = std::process::Command::new(bin).args(args).output().ok()?;
+        if output.status.success() {
+            let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if text.is_empty() {
+                Some(Ok(None))
+            } else {
+                Some(Ok(Some(PathBuf::from(text))))
+            }
+        } else if output.status.code() == Some(1) {
+            // Standard cancel exit code for zenity and kdialog.
+            Some(Ok(None))
+        } else {
+            let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            Some(Err(if err.is_empty() {
+                format!("{bin} exited with status {}", output.status)
+            } else {
+                format!("{bin}: {err}")
+            }))
+        }
+    };
+
+    if let Some(res) = run_tool(
+        "zenity",
+        &[
+            "--file-selection",
+            "--title=Select Chips.wdb",
+            "--file-filter=ChipGenius DB (*.wdb *.WDB) | *.wdb *.WDB",
+            "--file-filter=All files | *",
+        ],
+    ) {
+        return res;
+    }
+    if let Some(res) = run_tool(
+        "kdialog",
+        &[
+            "--getopenfilename",
+            ".",
+            "*.wdb *.WDB|ChipGenius DB",
+        ],
+    ) {
+        return res;
+    }
+    Err("no supported file dialog found (install zenity or kdialog)".to_string())
+}
+
 fn convert_and_install_wdb(
     source_path: PathBuf,
     state: Rc<RefCell<DesktopState>>,
@@ -191,13 +246,13 @@ fn convert_and_install_wdb(
     cx: &mut Context<ChipGenieView>,
 ) {
     let lang = view.language();
-    let target_path = match prefs::converted_chips_db_path() {
+    let target_path = match chips_db_path() {
         Some(path) => path,
         None => {
             view.set_db_setup_state(
                 true,
                 false,
-                Some(lang.wdb_convert_failed("could not determine config directory")),
+                Some(lang.wdb_convert_failed("could not determine executable directory")),
                 cx,
             );
             return;
@@ -438,6 +493,37 @@ fn main() {
                         }));
                         view.set_on_select_wdb(Box::new(move |_view, _window, cx| {
                             let state = Rc::clone(&state_for_select_wdb);
+                            #[cfg(target_os = "linux")]
+                            {
+                                // When elevated via pkexec, XDG Desktop Portal (D-Bus)
+                                // rejects connections from UID 0 to the user's session
+                                // bus, so prefer zenity/kdialog directly.
+                                if is_running_as_root() {
+                                    let task = cx
+                                        .background_executor()
+                                        .spawn(async { pick_wdb_with_linux_dialog() });
+                                    cx.spawn(async move |this, cx| {
+                                        let result = task.await;
+                                        let _ = this.update(cx, |view, cx| match result {
+                                            Ok(Some(path)) => {
+                                                convert_and_install_wdb(path, state, view, cx);
+                                            }
+                                            Ok(None) => {}
+                                            Err(err) => {
+                                                let lang = view.language();
+                                                view.set_db_setup_state(
+                                                    true,
+                                                    false,
+                                                    Some(lang.wdb_convert_failed(&err)),
+                                                    cx,
+                                                );
+                                            }
+                                        });
+                                    })
+                                    .detach();
+                                    return;
+                                }
+                            }
                             let rx = cx.prompt_for_paths(PathPromptOptions {
                                 files: true,
                                 directories: false,
@@ -445,14 +531,34 @@ fn main() {
                                 prompt: Some("Select Chips.wdb".into()),
                             });
                             cx.spawn(async move |this, cx| {
-                                let Ok(Ok(Some(paths))) = rx.await else {
-                                    return;
+                                let picked = match rx.await {
+                                    Ok(Ok(Some(paths))) => Ok(paths.into_iter().next()),
+                                    Ok(Ok(None)) => Ok(None),
+                                    Ok(Err(err)) => Err(err.to_string()),
+                                    Err(_) => Err("file dialog channel closed".to_string()),
                                 };
-                                let Some(path) = paths.into_iter().next() else {
-                                    return;
+                                #[cfg(target_os = "linux")]
+                                let picked = match picked {
+                                    Err(_) => cx
+                                        .background_executor()
+                                        .spawn(async { pick_wdb_with_linux_dialog() })
+                                        .await,
+                                    other => other,
                                 };
-                                let _ = this.update(cx, |view, cx| {
-                                    convert_and_install_wdb(path, state, view, cx);
+                                let _ = this.update(cx, |view, cx| match picked {
+                                    Ok(Some(path)) => {
+                                        convert_and_install_wdb(path, state, view, cx);
+                                    }
+                                    Ok(None) => {}
+                                    Err(err) => {
+                                        let lang = view.language();
+                                        view.set_db_setup_state(
+                                            true,
+                                            false,
+                                            Some(lang.wdb_convert_failed(&err)),
+                                            cx,
+                                        );
+                                    }
                                 });
                             })
                             .detach();

@@ -9,7 +9,7 @@ use chipgenie_core::{
     VendorProbeSelection,
 };
 use chipgenie_nusb::{
-    discover_valid_database, list_devices, parse_usbfs_bus_addr, probe_device_info,
+    chips_db_path, discover_valid_database, list_devices, parse_usbfs_bus_addr, probe_device_info,
     summarize_device,
 };
 use clap::{Parser, Subcommand};
@@ -85,8 +85,8 @@ enum Command {
     ConvertWdb {
         /// Path to legacy Chips.wdb.
         input: PathBuf,
-        /// Output TOML path (use "-" for stdout; defaults to the user config
-        /// directory's chips.toml).
+        /// Output TOML path (use "-" for stdout; defaults to chips.toml next
+        /// to the chipgenie executable).
         #[arg(short, long, value_name = "PATH")]
         output: Option<PathBuf>,
     },
@@ -131,24 +131,6 @@ fn run() -> Result<(), String> {
     }
 }
 
-fn cli_config_dir() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("CHIPGENIE_CONFIG_DIR").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(dir));
-    }
-    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(xdg).join("chipgenie"));
-    }
-    #[cfg(unix)]
-    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(home).join(".config").join("chipgenie"));
-    }
-    #[cfg(windows)]
-    if let Some(appdata) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(appdata).join("chipgenie"));
-    }
-    None
-}
-
 fn cmd_convert_wdb(input: &Path, output: Option<&Path>) -> Result<(), String> {
     let bytes = std::fs::read(input)
         .map_err(|err| format!("failed to read {}: {err}", input.display()))?;
@@ -162,11 +144,9 @@ fn cmd_convert_wdb(input: &Path, output: Option<&Path>) -> Result<(), String> {
 
     let target = match output {
         Some(path) => path.to_path_buf(),
-        None => cli_config_dir()
-            .ok_or_else(|| {
-                "could not determine default config directory; pass -o <PATH>".to_string()
-            })?
-            .join("chips.toml"),
+        None => chips_db_path().ok_or_else(|| {
+            "could not determine executable directory; pass -o <PATH>".to_string()
+        })?,
     };
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)
@@ -276,10 +256,9 @@ fn load_database(explicit: &[PathBuf]) -> Result<(Option<Database>, Vec<String>)
         return Ok((Some(db), Vec::new()));
     }
 
-    let cfg_dir = cli_config_dir();
     let mut warnings = Vec::new();
 
-    let chips_db = match discover_valid_database("chips.toml", cfg_dir.as_deref()) {
+    let chips_db = match discover_valid_database("chips.toml") {
         Ok(Some((_path, db))) => Some(db),
         Ok(None) => {
             warnings.push(
@@ -297,7 +276,7 @@ fn load_database(explicit: &[PathBuf]) -> Result<(Option<Database>, Vec<String>)
         }
     };
 
-    let chipgenie_db = match discover_valid_database("chipgenie.toml", cfg_dir.as_deref()) {
+    let chipgenie_db = match discover_valid_database("chipgenie.toml") {
         Ok(Some((_path, db))) => Some(db),
         Ok(None) => {
             #[cfg(feature = "embedded-db")]

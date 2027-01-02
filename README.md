@@ -129,11 +129,11 @@ Packaging scripts under `packaging/`:
 
 ChipGenie does **not** ship `Chips.wdb` or `chips.toml`. On startup it checks:
 
-1. whether a valid converted ChipGenius database (`chips.toml`) exists in the
-   user config directory (`$CHIPGENIE_CONFIG_DIR` or OS config dir
-   `chipgenie/chips.toml`), next to the executable, or in `./` / `./data/`. If
-   none is found, `chipgenie-desktop` prompts the user to drag and drop or
-   select `Chips.wdb` and converts it locally into UTF-8 TOML;
+1. whether a valid converted ChipGenius database (`chips.toml`) exists next to
+   the executable (or `.AppImage` file on Linux). If none is found,
+   `chipgenie-desktop` prompts the user in a blocking modal to drag and drop or
+   select `Chips.wdb` and converts it locally into UTF-8 TOML saved next to
+   the executable (or `.AppImage`);
 2. whether ChipGenie's own database (`chipgenie.toml`) exists (on disk or
    embedded when built with `embedded-db`).
 
@@ -176,7 +176,7 @@ with ChipGenie. Supply your own copy using either:
   `Select Chips.wdb...` when prompted on startup.
 - **CLI:**
   ```bash
-  # Save to the default user config directory (chips.toml)
+  # Save to chips.toml next to the chipgenie executable
   chipgenie convert-wdb /path/to/Chips.wdb
 
   # Or write to a specific path (or "-" for stdout)
@@ -250,7 +250,7 @@ crates/chipgenie-ui/
   lib.rs         # high-contrast GPUI desktop view (tree, info, WDB import prompt)
 crates/chipgenie-desktop/
   main.rs        # GPUI desktop app entrypoint
-  prefs.rs       # saved UI preferences and config directory resolution
+  prefs.rs       # saved UI preferences (in OS config dir)
   elevate.rs     # Linux launch-time pkexec elevation
   tree.rs        # USB bus/hub/port tree builder
 packaging/

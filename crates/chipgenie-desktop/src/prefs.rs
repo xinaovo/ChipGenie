@@ -99,11 +99,6 @@ pub fn preferences_path() -> Option<PathBuf> {
     config_dir().map(|dir| dir.join("preferences.json"))
 }
 
-/// Resolve the default path where a converted `Chips.wdb` TOML database is saved.
-pub fn converted_chips_db_path() -> Option<PathBuf> {
-    config_dir().map(|dir| dir.join("chips.toml"))
-}
-
 pub fn load_preferences_from(path: &Path) -> UiPreferences {
     let Ok(text) = std::fs::read_to_string(path) else {
         return UiPreferences::default();

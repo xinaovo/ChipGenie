@@ -45,7 +45,7 @@ if [[ "$(id -u)" -ne 0 && "${SKIP_ELEVATE}" != "1" && "${CHIPGENIE_ELEVATE_ATTEM
     if command -v pkexec >/dev/null 2>&1 && command -v env >/dev/null 2>&1; then
         ENV_BIN="$(command -v env)"
         ENV_ARGS=(CHIPGENIE_ELEVATE_ATTEMPTED=1 NO_AT_BRIDGE=1)
-        for var in DISPLAY XAUTHORITY WAYLAND_DISPLAY XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS XDG_SESSION_TYPE LANG LC_ALL LC_MESSAGES CHIPGENIE_CONFIG_DIR; do
+        for var in DISPLAY XAUTHORITY WAYLAND_DISPLAY XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS XDG_SESSION_TYPE LANG LC_ALL LC_MESSAGES CHIPGENIE_CONFIG_DIR APPIMAGE; do
             if [[ -n "${!var:-}" ]]; then
                 ENV_ARGS+=("${var}=${!var}")
             fi

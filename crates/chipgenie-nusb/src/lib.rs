@@ -633,34 +633,59 @@ pub fn probe_device_info(
     probe_device_info_detailed(target, db, probe_selection, usbfs_node).map_err(String::from)
 }
 
-fn candidate_db_dirs(config_dir: Option<&Path>) -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    if let Some(cfg) = config_dir {
-        dirs.push(cfg.to_path_buf());
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            dirs.push(dir.to_path_buf());
-            dirs.push(dir.join("data"));
-            dirs.push(dir.join("../../data"));
+/// Directory containing the running executable, or the `.AppImage` file when
+/// launched from a Linux AppImage.
+pub fn app_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    if let Some(appimage) = std::env::var_os("APPIMAGE").filter(|v| !v.is_empty()) {
+        let path = PathBuf::from(appimage);
+        if let Some(parent) = path.parent() {
+            return Some(parent.to_path_buf());
         }
     }
-    dirs.push(PathBuf::from("."));
-    dirs.push(PathBuf::from("data"));
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+}
+
+/// Path where the converted ChipGenius database (`chips.toml`) lives:
+/// alongside the executable (or `.AppImage` file).
+pub fn chips_db_path() -> Option<PathBuf> {
+    app_dir().map(|dir| dir.join("chips.toml"))
+}
+
+/// Candidate directories for a database file. All user-facing DB files live
+/// alongside the executable (or `.AppImage`). For `chipgenie.toml`, also check
+/// the inner executable directory when running from an AppImage so a bundled
+/// `chipgenie.toml` is found if none sits next to the `.AppImage`.
+fn candidate_db_dirs(filename: &str) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(dir) = app_dir() {
+        dirs.push(dir);
+    }
+    if filename == "chipgenie.toml" {
+        if let Some(exe_dir) = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        {
+            if !dirs.contains(&exe_dir) {
+                dirs.push(exe_dir);
+            }
+        }
+    }
     dirs
 }
 
-/// Find the first readable, valid TOML database with the given filename across
-/// `config_dir`, executable directories, and the working directory.
+/// Find the first readable, valid TOML database with the given filename next
+/// to the executable (or `.AppImage`).
 ///
 /// Returns `Ok(Some((path, db)))` when a valid file is found, `Ok(None)` when
 /// no file exists, and `Err((path, msg))` when a file exists but fails to parse.
 pub fn discover_valid_database(
     filename: &str,
-    config_dir: Option<&Path>,
 ) -> Result<Option<(PathBuf, Database)>, (PathBuf, String)> {
     let mut first_error: Option<(PathBuf, String)> = None;
-    for dir in candidate_db_dirs(config_dir) {
+    for dir in candidate_db_dirs(filename) {
         let path = dir.join(filename);
         if !path.is_file() {
             continue;
@@ -681,13 +706,13 @@ pub fn discover_valid_database(
 }
 
 /// Discover default database files (`chips.toml` base and `chipgenie.toml`
-/// overlay) across standard runtime search directories.
+/// overlay) next to the executable (or `.AppImage`).
 pub fn discover_database_files() -> Vec<PathBuf> {
     let mut found = Vec::new();
-    if let Ok(Some((base, _))) = discover_valid_database("chips.toml", None) {
+    if let Ok(Some((base, _))) = discover_valid_database("chips.toml") {
         found.push(base);
     }
-    if let Ok(Some((overlay, _))) = discover_valid_database("chipgenie.toml", None) {
+    if let Ok(Some((overlay, _))) = discover_valid_database("chipgenie.toml") {
         found.push(overlay);
     }
     found
