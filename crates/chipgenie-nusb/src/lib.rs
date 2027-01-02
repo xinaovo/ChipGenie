@@ -676,6 +676,27 @@ fn candidate_db_dirs(filename: &str) -> Vec<PathBuf> {
     dirs
 }
 
+/// Find the first readable, valid TOML database with the given filename across
+/// `dirs`. If the primary directory contains a matching file that fails to
+/// parse, return that error immediately so a corrupt override is not silently
+/// masked by a fallback copy.
+fn discover_valid_database_in_dirs(
+    filename: &str,
+    dirs: &[PathBuf],
+) -> Result<Option<(PathBuf, Database)>, (PathBuf, String)> {
+    for dir in dirs {
+        let path = dir.join(filename);
+        if !path.is_file() {
+            continue;
+        }
+        return match Database::from_file(&path) {
+            Ok(db) => Ok(Some((path, db))),
+            Err(err) => Err((path, err.to_string())),
+        };
+    }
+    Ok(None)
+}
+
 /// Find the first readable, valid TOML database with the given filename next
 /// to the executable (or `.AppImage`).
 ///
@@ -684,25 +705,8 @@ fn candidate_db_dirs(filename: &str) -> Vec<PathBuf> {
 pub fn discover_valid_database(
     filename: &str,
 ) -> Result<Option<(PathBuf, Database)>, (PathBuf, String)> {
-    let mut first_error: Option<(PathBuf, String)> = None;
-    for dir in candidate_db_dirs(filename) {
-        let path = dir.join(filename);
-        if !path.is_file() {
-            continue;
-        }
-        match Database::from_file(&path) {
-            Ok(db) => return Ok(Some((path, db))),
-            Err(err) => {
-                if first_error.is_none() {
-                    first_error = Some((path, err.to_string()));
-                }
-            }
-        }
-    }
-    match first_error {
-        Some(err) => Err(err),
-        None => Ok(None),
-    }
+    let dirs = candidate_db_dirs(filename);
+    discover_valid_database_in_dirs(filename, &dirs)
 }
 
 /// Discover default database files (`chips.toml` base and `chipgenie.toml`
@@ -795,4 +799,40 @@ pub fn inspect_device_descriptors(
         db,
         VendorProbeSelection::None,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MINIMAL_DB: &str = r#"
+format_version = 1
+date = "2027-01-01"
+source = "test"
+"#;
+
+    #[test]
+    fn discover_reports_invalid_primary_instead_of_masking_with_fallback() {
+        let base = std::env::temp_dir().join(format!("chipgenie-nusb-db-test-{}", std::process::id()));
+        let primary = base.join("primary");
+        let fallback = base.join("fallback");
+        std::fs::create_dir_all(&primary).unwrap();
+        std::fs::create_dir_all(&fallback).unwrap();
+
+        let bad_path = primary.join("chipgenie.toml");
+        std::fs::write(&bad_path, "not valid toml = [[[").unwrap();
+        std::fs::write(fallback.join("chipgenie.toml"), MINIMAL_DB).unwrap();
+
+        let res = discover_valid_database_in_dirs("chipgenie.toml", &[primary.clone(), fallback.clone()]);
+        assert!(res.is_err());
+        let (err_path, _) = res.unwrap_err();
+        assert_eq!(err_path, bad_path);
+
+        // Removing the invalid primary allows fallback discovery to succeed.
+        std::fs::remove_file(&bad_path).unwrap();
+        let ok = discover_valid_database_in_dirs("chipgenie.toml", &[primary, fallback]).unwrap();
+        assert!(ok.is_some());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

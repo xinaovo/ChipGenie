@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use chipgenie_core::{convert_wdb_bytes, Database, VendorProbeSelection};
 use chipgenie_nusb::{
-    chips_db_path, discover_valid_database, inspect_device_descriptors, is_mass_storage,
+    app_dir, chips_db_path, discover_valid_database, inspect_device_descriptors, is_mass_storage,
     list_devices, parse_usbfs_bus_addr, probe_device_info,
 };
 use chipgenie_ui::{ChipGenieView, Language, ProbeStatus};
@@ -64,9 +64,11 @@ struct Args {
 type DeviceSignature = Vec<(String, u8, u16, u16)>;
 
 struct DesktopState {
+    explicit_dbs: Vec<PathBuf>,
     chips_db: Option<Database>,
     chipgenie_db: Option<Database>,
     db: Option<Arc<Database>>,
+    chipgenie_db_error: Option<String>,
     needs_chips_db: bool,
     db_notice: Option<String>,
     usbfs_node: Option<PathBuf>,
@@ -105,6 +107,7 @@ struct StartupDatabases {
     chips_db: Option<Database>,
     chipgenie_db: Option<Database>,
     merged: Option<Arc<Database>>,
+    chipgenie_db_error: Option<String>,
     needs_chips_db: bool,
     notice: Option<String>,
 }
@@ -116,6 +119,7 @@ fn load_startup_databases(explicit: &[PathBuf], lang: Language) -> StartupDataba
                 chips_db: None,
                 chipgenie_db: None,
                 merged: Some(Arc::new(db)),
+                chipgenie_db_error: None,
                 needs_chips_db: false,
                 notice: None,
             },
@@ -123,6 +127,7 @@ fn load_startup_databases(explicit: &[PathBuf], lang: Language) -> StartupDataba
                 chips_db: None,
                 chipgenie_db: None,
                 merged: None,
+                chipgenie_db_error: None,
                 needs_chips_db: false,
                 notice: Some(format!("Failed to load database: {err}")),
             },
@@ -130,6 +135,7 @@ fn load_startup_databases(explicit: &[PathBuf], lang: Language) -> StartupDataba
     }
 
     let mut warnings = Vec::new();
+    let mut chipgenie_db_error = None;
 
     // 1. Check for a valid converted ChipGenius TOML database (`chips.toml`).
     let chips_db = match discover_valid_database("chips.toml") {
@@ -143,6 +149,8 @@ fn load_startup_databases(explicit: &[PathBuf], lang: Language) -> StartupDataba
     let needs_chips_db = chips_db.is_none();
 
     // 2. Check for ChipGenie's own database (`chipgenie.toml`, next to exe/AppImage or embedded).
+    //    If it is missing (without embedded-db) or invalid on disk, prompt the user to
+    //    reinstall or extract it from the distribution.
     let chipgenie_db = match discover_valid_database("chipgenie.toml") {
         Ok(Some((_path, db))) => Some(db),
         Ok(None) => {
@@ -152,21 +160,17 @@ fn load_startup_databases(explicit: &[PathBuf], lang: Language) -> StartupDataba
             }
             #[cfg(not(feature = "embedded-db"))]
             {
-                warnings.push(lang.chipgenie_db_missing().to_string());
+                chipgenie_db_error = Some(lang.chipgenie_db_missing().to_string());
                 None
             }
         }
-        Err((_path, err)) => {
-            #[cfg(feature = "embedded-db")]
-            {
-                warnings.push(lang.chipgenie_db_invalid(&err));
-                Some(Database::embedded())
-            }
-            #[cfg(not(feature = "embedded-db"))]
-            {
-                warnings.push(lang.chipgenie_db_invalid(&err));
-                None
-            }
+        Err((path, err)) => {
+            chipgenie_db_error = Some(format!(
+                "{}\n{}",
+                lang.chipgenie_db_invalid(&err),
+                path.display()
+            ));
+            None
         }
     };
 
@@ -186,6 +190,7 @@ fn load_startup_databases(explicit: &[PathBuf], lang: Language) -> StartupDataba
         chips_db,
         chipgenie_db,
         merged,
+        chipgenie_db_error,
         needs_chips_db,
         notice,
     }
@@ -453,9 +458,11 @@ fn main() {
 
     let startup_dbs = load_startup_databases(&args.db, initial_lang);
     let state = Rc::new(RefCell::new(DesktopState {
+        explicit_dbs: args.db,
         chips_db: startup_dbs.chips_db,
         chipgenie_db: startup_dbs.chipgenie_db,
         db: startup_dbs.merged,
+        chipgenie_db_error: startup_dbs.chipgenie_db_error,
         needs_chips_db: startup_dbs.needs_chips_db,
         db_notice: startup_dbs.notice,
         usbfs_node,
@@ -485,6 +492,11 @@ fn main() {
                         let mut view = ChipGenieView::new();
                         let st = state_for_window.borrow();
                         view.set_version(env!("CARGO_PKG_VERSION"));
+                        view.set_app_dir_hint(
+                            app_dir()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_else(|| ".".to_string()),
+                        );
                         view.set_initial_language(initial_lang);
                         view.set_initial_auto_refresh(st.prefs.auto_refresh);
                         view.set_initial_tree_width(st.prefs.tree_width);
@@ -500,12 +512,42 @@ fn main() {
                     let state_for_poll = Rc::clone(&state_for_window);
                     let state_for_drop = Rc::clone(&state_for_window);
                     let state_for_select_wdb = Rc::clone(&state_for_window);
+                    let state_for_retry_db = Rc::clone(&state_for_window);
 
                     entity.update(cx, |view, cx| {
-                        let initial_missing = state_for_window.borrow().needs_chips_db;
+                        let (initial_missing, initial_cg_err) = {
+                            let st = state_for_window.borrow();
+                            (st.needs_chips_db, st.chipgenie_db_error.clone())
+                        };
+                        if initial_cg_err.is_some() {
+                            view.set_chipgenie_db_error(initial_cg_err, cx);
+                        }
                         if initial_missing {
                             view.set_db_setup_state(true, false, None, cx);
                         }
+                        view.set_on_quit(Box::new(|_view, _window, cx| {
+                            cx.quit();
+                        }));
+                        view.set_on_retry_chipgenie_db(Box::new(move |view, _window, cx| {
+                            let lang = view.language();
+                            let explicit = state_for_retry_db.borrow().explicit_dbs.clone();
+                            let dbs = load_startup_databases(&explicit, lang);
+                            let cg_err = dbs.chipgenie_db_error.clone();
+                            let missing_chips = dbs.needs_chips_db;
+                            let notice = dbs.notice.clone();
+                            {
+                                let mut st = state_for_retry_db.borrow_mut();
+                                st.chips_db = dbs.chips_db;
+                                st.chipgenie_db = dbs.chipgenie_db;
+                                st.db = dbs.merged;
+                                st.chipgenie_db_error = dbs.chipgenie_db_error;
+                                st.needs_chips_db = dbs.needs_chips_db;
+                                st.db_notice = dbs.notice;
+                            }
+                            view.set_chipgenie_db_error(cg_err, cx);
+                            view.set_db_setup_state(missing_chips, false, None, cx);
+                            view.set_notice(notice, cx);
+                        }));
                         view.set_on_drop_wdb(Box::new(move |path, view, _window, cx| {
                             convert_and_install_wdb(path, Rc::clone(&state_for_drop), view, cx);
                         }));

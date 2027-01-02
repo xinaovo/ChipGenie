@@ -27,8 +27,10 @@ chmod 755 "${APP_BUNDLE}/Contents/MacOS/chipgenie-desktop"
 cp "${ROOT_DIR}/packaging/macos/Info.plist" "${APP_BUNDLE}/Contents/Info.plist"
 cp "${ROOT_DIR}/packaging/macos/chipgenie.icns" "${APP_BUNDLE}/Contents/Resources/chipgenie.icns"
 
-if [[ -f "${ROOT_DIR}/data/chipgenie.toml" ]]; then
-    cp "${ROOT_DIR}/data/chipgenie.toml" "${APP_BUNDLE}/Contents/MacOS/chipgenie.toml"
+if [[ ! -f "${ROOT_DIR}/data/chipgenie.toml" ]]; then
+    echo "error: missing ${ROOT_DIR}/data/chipgenie.toml" >&2
+    exit 1
 fi
+cp "${ROOT_DIR}/data/chipgenie.toml" "${APP_BUNDLE}/Contents/MacOS/chipgenie.toml"
 
 echo "Built macOS app bundle: ${APP_BUNDLE}"

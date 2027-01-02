@@ -285,7 +285,10 @@ fn load_database(explicit: &[PathBuf]) -> Result<(Option<Database>, Vec<String>)
             }
             #[cfg(not(feature = "embedded-db"))]
             {
-                warnings.push("ChipGenie database (chipgenie.toml) was not found".to_string());
+                warnings.push(
+                    "ChipGenie database (chipgenie.toml) was not found; reinstall ChipGenie or extract it from the distribution"
+                        .to_string(),
+                );
                 None
             }
         }
@@ -293,7 +296,7 @@ fn load_database(explicit: &[PathBuf]) -> Result<(Option<Database>, Vec<String>)
             #[cfg(feature = "embedded-db")]
             {
                 warnings.push(format!(
-                    "ChipGenie database {} is invalid ({err}); using embedded chipgenie.toml",
+                    "ChipGenie database {} is invalid ({err}); reinstall ChipGenie or extract it from the distribution (using embedded copy for now)",
                     path.display()
                 ));
                 Some(Database::embedded())
@@ -301,7 +304,7 @@ fn load_database(explicit: &[PathBuf]) -> Result<(Option<Database>, Vec<String>)
             #[cfg(not(feature = "embedded-db"))]
             {
                 warnings.push(format!(
-                    "ChipGenie database {} is invalid: {err}",
+                    "ChipGenie database {} is invalid ({err}); reinstall ChipGenie or extract it from the distribution",
                     path.display()
                 ));
                 None

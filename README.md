@@ -134,8 +134,13 @@ ChipGenie does **not** ship `Chips.wdb` or `chips.toml`. On startup it checks:
    `chipgenie-desktop` prompts the user in a blocking modal to drag and drop or
    select `Chips.wdb` and converts it locally into UTF-8 TOML saved next to
    the executable (or `.AppImage`);
-2. whether ChipGenie's own database (`chipgenie.toml`) exists (on disk or
-   embedded when built with `embedded-db`).
+2. whether ChipGenie's own database (`chipgenie.toml`) exists and is valid
+   (next to the executable / `.AppImage`, inside `ChipGenie.app/Contents/MacOS/`
+   on macOS, or embedded when built with `embedded-db`). If it is invalid on
+   disk—or missing in a build without `embedded-db`—`chipgenie-desktop` shows a
+   blocking prompt asking the user to reinstall ChipGenie or extract
+   `chipgenie.toml` from the distribution archive into the application
+   directory (with `Retry` and `Quit` actions).
 
 When both are present, `chipgenie.toml` overlays `chips.toml` (taking
 precedence on matching USB VID/PID and flash ID prefixes). Pass `--db <path>`

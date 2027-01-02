@@ -20,9 +20,11 @@ mkdir -p "${APPDIR}/usr/bin" "${APPDIR}/usr/share/applications" "${APPDIR}/usr/s
 cp "${ROOT_DIR}/target/release/chipgenie-desktop" "${APPDIR}/usr/bin/chipgenie-desktop"
 chmod 755 "${APPDIR}/usr/bin/chipgenie-desktop"
 
-if [[ -f "${ROOT_DIR}/data/chipgenie.toml" ]]; then
-    cp "${ROOT_DIR}/data/chipgenie.toml" "${APPDIR}/usr/bin/chipgenie.toml"
+if [[ ! -f "${ROOT_DIR}/data/chipgenie.toml" ]]; then
+    echo "error: missing ${ROOT_DIR}/data/chipgenie.toml" >&2
+    exit 1
 fi
+cp "${ROOT_DIR}/data/chipgenie.toml" "${APPDIR}/usr/bin/chipgenie.toml"
 
 cp "${ROOT_DIR}/packaging/linux/chipgenie.desktop" "${APPDIR}/chipgenie.desktop"
 cp "${ROOT_DIR}/packaging/linux/chipgenie.desktop" "${APPDIR}/usr/share/applications/chipgenie.desktop"

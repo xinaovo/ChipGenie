@@ -6,7 +6,9 @@
 //! all USB device nodes can be opened without relying on udev rules or
 //! `setfacl`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(target_os = "linux")]
+use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 use std::process::Command;
 

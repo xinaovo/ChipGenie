@@ -389,6 +389,8 @@ pub struct ChipGenieView {
     notice: Option<String>,
     toast: Option<(u64, String)>,
     next_toast_id: u64,
+    chipgenie_db_error: Option<String>,
+    app_dir_hint: String,
     needs_chips_db: bool,
     db_setup_busy: bool,
     db_setup_error: Option<String>,
@@ -399,6 +401,8 @@ pub struct ChipGenieView {
     on_tree_width_change: Option<FloatCallback>,
     on_select_wdb: Option<ActionCallback>,
     on_drop_wdb: Option<PathCallback>,
+    on_retry_chipgenie_db: Option<ActionCallback>,
+    on_quit: Option<ActionCallback>,
 }
 
 impl Default for ChipGenieView {
@@ -428,6 +432,8 @@ impl ChipGenieView {
             notice: None,
             toast: None,
             next_toast_id: 0,
+            chipgenie_db_error: None,
+            app_dir_hint: String::new(),
             needs_chips_db: false,
             db_setup_busy: false,
             db_setup_error: None,
@@ -438,6 +444,8 @@ impl ChipGenieView {
             on_tree_width_change: None,
             on_select_wdb: None,
             on_drop_wdb: None,
+            on_retry_chipgenie_db: None,
+            on_quit: None,
         }
     }
 
@@ -495,6 +503,28 @@ impl ChipGenieView {
 
     pub fn set_on_drop_wdb(&mut self, callback: PathCallback) {
         self.on_drop_wdb = Some(callback);
+    }
+
+    pub fn set_on_retry_chipgenie_db(&mut self, callback: ActionCallback) {
+        self.on_retry_chipgenie_db = Some(callback);
+    }
+
+    pub fn set_on_quit(&mut self, callback: ActionCallback) {
+        self.on_quit = Some(callback);
+    }
+
+    pub fn set_app_dir_hint(&mut self, dir: impl Into<String>) {
+        self.app_dir_hint = dir.into();
+    }
+
+    pub fn chipgenie_db_error(&self) -> Option<&str> {
+        self.chipgenie_db_error.as_deref()
+    }
+
+    pub fn set_chipgenie_db_error(&mut self, error: Option<String>, cx: &mut Context<Self>) {
+        self.chipgenie_db_error = error;
+        self.needs_scrollbar_refresh = true;
+        cx.notify();
     }
 
     pub fn needs_chips_db(&self) -> bool {
@@ -1335,6 +1365,106 @@ impl ChipGenieView {
             .child(card)
     }
 
+    fn render_chipgenie_db_error_modal(
+        &self,
+        error: &str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let lang = self.language;
+        let card = div()
+            .id("chipgenie-db-error-card")
+            .w_full()
+            .max_w(px(520.0))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .p(px(20.0))
+            .rounded(px(8.0))
+            .bg(rgb(COLOR_PANEL))
+            .border_2()
+            .border_color(rgb(COLOR_ERROR))
+            .child(
+                div()
+                    .text_size(px(15.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(COLOR_ERROR))
+                    .child(lang.chipgenie_db_error_title()),
+            )
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .text_color(rgb(COLOR_TEXT))
+                    .child(SharedString::from(
+                        lang.chipgenie_db_reinstall_body(&self.app_dir_hint),
+                    )),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(rgb(COLOR_ERROR))
+                    .bg(rgb(COLOR_ROW))
+                    .text_size(px(12.0))
+                    .text_color(rgb(COLOR_ERROR))
+                    .child(SharedString::from(error.to_string())),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .justify_end()
+                    .gap(px(10.0))
+                    .child(self.render_button(
+                        "chipgenie-db-quit-btn",
+                        lang.quit(),
+                        false,
+                        |this, window, cx| {
+                            if let Some(cb) = this.on_quit.take() {
+                                cb(this, window, cx);
+                                this.on_quit = Some(cb);
+                            }
+                        },
+                        cx,
+                    ))
+                    .child(self.render_button(
+                        "chipgenie-db-retry-btn",
+                        lang.retry(),
+                        false,
+                        |this, window, cx| {
+                            if let Some(cb) = this.on_retry_chipgenie_db.take() {
+                                cb(this, window, cx);
+                                this.on_retry_chipgenie_db = Some(cb);
+                            }
+                        },
+                        cx,
+                    )),
+            );
+
+        div()
+            .id("chipgenie-db-modal-backdrop")
+            .absolute()
+            .inset_0()
+            .size_full()
+            .p(px(24.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgba(COLOR_MODAL_BACKDROP))
+            .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_this, _event, _window, cx| {
+                    cx.stop_propagation();
+                }),
+            )
+            .child(card)
+    }
+
     fn render_toast(&self, id: u64, message: &str, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .id("toast-notification")
@@ -1493,7 +1623,9 @@ impl Render for ChipGenieView {
             root = root.child(self.render_toast(toast_id, toast_msg, cx));
         }
 
-        if self.needs_chips_db {
+        if let Some(ref err) = self.chipgenie_db_error {
+            root = root.child(self.render_chipgenie_db_error_modal(err, cx));
+        } else if self.needs_chips_db {
             root = root.child(self.render_db_setup_modal(cx));
         }
 

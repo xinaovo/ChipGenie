@@ -363,17 +363,49 @@ impl Language {
         }
     }
 
+    pub const fn chipgenie_db_error_title(self) -> &'static str {
+        match self {
+            Language::En => "ChipGenie Database Missing or Invalid",
+            Language::ZhCn => "ChipGenie 数据库缺失或无效",
+        }
+    }
+
+    pub fn chipgenie_db_reinstall_body(self, dir_hint: &str) -> String {
+        match self {
+            Language::En => format!(
+                "ChipGenie's own database (chipgenie.toml) is missing or invalid. Please reinstall ChipGenie or extract chipgenie.toml from the distribution archive into:\n{dir_hint}"
+            ),
+            Language::ZhCn => format!(
+                "ChipGenie 自带数据库（chipgenie.toml）缺失或无效。请重新安装 ChipGenie，或从发行包中提取 chipgenie.toml 并放置到以下目录：\n{dir_hint}"
+            ),
+        }
+    }
+
+    pub const fn retry(self) -> &'static str {
+        match self {
+            Language::En => "Retry",
+            Language::ZhCn => "重试",
+        }
+    }
+
+    pub const fn quit(self) -> &'static str {
+        match self {
+            Language::En => "Quit",
+            Language::ZhCn => "退出",
+        }
+    }
+
     pub const fn chipgenie_db_missing(self) -> &'static str {
         match self {
-            Language::En => "ChipGenie database (chipgenie.toml) was not found.",
-            Language::ZhCn => "未找到 ChipGenie 数据库（chipgenie.toml）。",
+            Language::En => "ChipGenie database (chipgenie.toml) was not found. Reinstall ChipGenie or extract it from the distribution.",
+            Language::ZhCn => "未找到 ChipGenie 数据库（chipgenie.toml）。请重新安装 ChipGenie 或从发行包中提取。",
         }
     }
 
     pub fn chipgenie_db_invalid(self, err: &str) -> String {
         match self {
-            Language::En => format!("ChipGenie database (chipgenie.toml) is invalid: {err}"),
-            Language::ZhCn => format!("ChipGenie 数据库（chipgenie.toml）无效：{err}"),
+            Language::En => format!("ChipGenie database (chipgenie.toml) is invalid: {err}. Reinstall ChipGenie or extract it from the distribution."),
+            Language::ZhCn => format!("ChipGenie 数据库（chipgenie.toml）无效：{err}。请重新安装 ChipGenie 或从发行包中提取。"),
         }
     }
 
@@ -425,5 +457,16 @@ mod tests {
             assert_eq!(Language::from_code(lang.code()), Some(*lang));
         }
         assert_eq!(Language::from_code("invalid"), None);
+    }
+
+    #[test]
+    fn chipgenie_db_error_messages_mention_reinstall_and_dir() {
+        for lang in Language::ALL {
+            let body = lang.chipgenie_db_reinstall_body("/opt/chipgenie");
+            assert!(body.contains("chipgenie.toml"));
+            assert!(body.contains("/opt/chipgenie"));
+            assert!(!lang.retry().is_empty());
+            assert!(!lang.quit().is_empty());
+        }
     }
 }
