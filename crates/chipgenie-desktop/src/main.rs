@@ -497,6 +497,7 @@ fn main() {
                                 .map(|p| p.display().to_string())
                                 .unwrap_or_else(|| ".".to_string()),
                         );
+                        view.set_system_language(prefs::detect_os_language());
                         view.set_initial_language(initial_lang);
                         view.set_initial_auto_refresh(st.prefs.auto_refresh);
                         view.set_initial_tree_width(st.prefs.tree_width);

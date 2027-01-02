@@ -374,6 +374,7 @@ struct DragScrollbar {
 pub struct ChipGenieView {
     version: String,
     language: Language,
+    system_language: Language,
     lang_menu_open: bool,
     auto_refresh: bool,
     tree_width: f32,
@@ -417,6 +418,7 @@ impl ChipGenieView {
         Self {
             version: env!("CARGO_PKG_VERSION").to_string(),
             language: Language::En,
+            system_language: Language::En,
             lang_menu_open: false,
             auto_refresh: true,
             tree_width: DEFAULT_TREE_WIDTH,
@@ -455,6 +457,10 @@ impl ChipGenieView {
 
     pub fn set_initial_language(&mut self, lang: Language) {
         self.language = lang;
+    }
+
+    pub fn set_system_language(&mut self, lang: Language) {
+        self.system_language = lang;
     }
 
     pub fn language(&self) -> Language {
@@ -730,8 +736,7 @@ impl ChipGenieView {
                 .border_1()
                 .border_color(rgb(COLOR_LABEL));
 
-            for option in Language::ALL {
-                let opt = *option;
+            for opt in Language::ordered_for_system(self.system_language) {
                 let selected = opt == self.language;
                 menu = menu.child(
                     div()
