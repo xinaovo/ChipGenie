@@ -33,6 +33,13 @@ use prefs::{load_preferences, save_preferences, UiPreferences};
 use tree::{build_usb_tree, TreeDevice};
 
 const AUTO_REFRESH_INTERVAL: Duration = Duration::from_millis(1500);
+const APP_ICON_PNG: &[u8] = include_bytes!("../../../packaging/linux/chipgenie.png");
+
+fn load_window_icon() -> Option<Arc<image::RgbaImage>> {
+    image::load_from_memory_with_format(APP_ICON_PNG, image::ImageFormat::Png)
+        .ok()
+        .map(|img| Arc::new(img.into_rgba8()))
+}
 
 #[derive(Debug, Parser)]
 #[command(name = "chipgenie-desktop", version, about = "ChipGenie desktop GUI")]
@@ -460,6 +467,8 @@ fn main() {
                         title: Some("ChipGenie".into()),
                         ..Default::default()
                     }),
+                    app_id: Some("chipgenie-desktop".to_string()),
+                    icon: load_window_icon(),
                     ..Default::default()
                 },
                 move |window, cx| {
@@ -661,4 +670,15 @@ fn main() {
             })
             .detach();
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::load_window_icon;
+
+    #[test]
+    fn loads_embedded_window_icon() {
+        let icon = load_window_icon().expect("embedded PNG icon should decode");
+        assert_eq!(icon.dimensions(), (256, 256));
+    }
 }

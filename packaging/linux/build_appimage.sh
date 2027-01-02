@@ -15,7 +15,7 @@ else
 fi
 
 rm -rf "${APPDIR}"
-mkdir -p "${APPDIR}/usr/bin" "${APPDIR}/usr/share/applications" "${APPDIR}/usr/share/icons/hicolor/scalable/apps"
+mkdir -p "${APPDIR}/usr/bin" "${APPDIR}/usr/share/applications" "${APPDIR}/usr/share/icons/hicolor/256x256/apps"
 
 cp "${ROOT_DIR}/target/release/chipgenie-desktop" "${APPDIR}/usr/bin/chipgenie-desktop"
 chmod 755 "${APPDIR}/usr/bin/chipgenie-desktop"
@@ -26,8 +26,8 @@ fi
 
 cp "${ROOT_DIR}/packaging/linux/chipgenie.desktop" "${APPDIR}/chipgenie.desktop"
 cp "${ROOT_DIR}/packaging/linux/chipgenie.desktop" "${APPDIR}/usr/share/applications/chipgenie.desktop"
-cp "${ROOT_DIR}/packaging/linux/chipgenie.svg" "${APPDIR}/chipgenie.svg"
-cp "${ROOT_DIR}/packaging/linux/chipgenie.svg" "${APPDIR}/usr/share/icons/hicolor/scalable/apps/chipgenie.svg"
+cp "${ROOT_DIR}/packaging/linux/chipgenie.png" "${APPDIR}/chipgenie.png"
+cp "${ROOT_DIR}/packaging/linux/chipgenie.png" "${APPDIR}/usr/share/icons/hicolor/256x256/apps/chipgenie.png"
 
 cat > "${APPDIR}/AppRun" <<'EOF'
 #!/usr/bin/env bash

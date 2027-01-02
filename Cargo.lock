@@ -823,6 +823,7 @@ dependencies = [
  "dirs",
  "gpui",
  "gpui_platform",
+ "image",
  "nusb",
  "serde",
  "serde_json",

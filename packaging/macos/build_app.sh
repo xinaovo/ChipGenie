@@ -25,6 +25,7 @@ mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources"
 cp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/chipgenie-desktop"
 chmod 755 "${APP_BUNDLE}/Contents/MacOS/chipgenie-desktop"
 cp "${ROOT_DIR}/packaging/macos/Info.plist" "${APP_BUNDLE}/Contents/Info.plist"
+cp "${ROOT_DIR}/packaging/macos/chipgenie.icns" "${APP_BUNDLE}/Contents/Resources/chipgenie.icns"
 
 if [[ -f "${ROOT_DIR}/data/chipgenie.toml" ]]; then
     cp "${ROOT_DIR}/data/chipgenie.toml" "${APP_BUNDLE}/Contents/MacOS/chipgenie.toml"

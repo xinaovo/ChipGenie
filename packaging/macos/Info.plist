@@ -8,6 +8,8 @@
     <string>ChipGenie</string>
     <key>CFBundleExecutable</key>
     <string>chipgenie-desktop</string>
+    <key>CFBundleIconFile</key>
+    <string>chipgenie.icns</string>
     <key>CFBundleIdentifier</key>
     <string>io.github.xinaovo.chipgenie</string>
     <key>CFBundleInfoDictionaryVersion</key>
