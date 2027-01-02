@@ -363,13 +363,6 @@ impl Language {
         }
     }
 
-    pub const fn skip_for_now(self) -> &'static str {
-        match self {
-            Language::En => "Skip",
-            Language::ZhCn => "跳过",
-        }
-    }
-
     pub const fn chipgenie_db_missing(self) -> &'static str {
         match self {
             Language::En => "ChipGenie database (chipgenie.toml) was not found.",

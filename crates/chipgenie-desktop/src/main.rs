@@ -427,7 +427,6 @@ fn main() {
                     let state_for_poll = Rc::clone(&state_for_window);
                     let state_for_drop = Rc::clone(&state_for_window);
                     let state_for_select_wdb = Rc::clone(&state_for_window);
-                    let state_for_skip_wdb = Rc::clone(&state_for_window);
 
                     entity.update(cx, |view, cx| {
                         let initial_missing = state_for_window.borrow().needs_chips_db;
@@ -457,9 +456,6 @@ fn main() {
                                 });
                             })
                             .detach();
-                        }));
-                        view.set_on_skip_wdb(Box::new(move |_view, _window, _cx| {
-                            state_for_skip_wdb.borrow_mut().needs_chips_db = false;
                         }));
                         view.set_on_select(Box::new(move |node_id, view, window, cx| {
                             probe_selected(

@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use chipgenie_core::{DeviceReport, FlashInfo};
 use gpui::{
-    div, prelude::*, px, rgb, Context, Div, ExternalPaths, FontWeight, MouseButton,
+    div, prelude::*, px, rgb, rgba, Context, Div, ExternalPaths, FontWeight, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollHandle, SharedString, Stateful, Window,
 };
 
@@ -26,6 +26,10 @@ const COLOR_BORDER: u32 = 0x334155;
 const COLOR_SPLITTER_ACTIVE: u32 = 0x7DD3FC;
 const COLOR_BTN: u32 = 0x0284C7;
 const COLOR_BTN_HOVER: u32 = 0x0369A1;
+const COLOR_BTN_DISABLED_BG: u32 = 0x1E293B;
+const COLOR_BTN_DISABLED_BORDER: u32 = 0x475569;
+const COLOR_BTN_DISABLED_TEXT: u32 = 0x94A3B8;
+const COLOR_MODAL_BACKDROP: u32 = 0x04070DE0;
 const COLOR_TEXT: u32 = 0xFFFFFF;
 const COLOR_LABEL: u32 = 0x7DD3FC;
 const COLOR_ACCENT_MSC: u32 = 0x4ADE80;
@@ -393,7 +397,6 @@ pub struct ChipGenieView {
     on_tree_width_change: Option<FloatCallback>,
     on_select_wdb: Option<ActionCallback>,
     on_drop_wdb: Option<PathCallback>,
-    on_skip_wdb: Option<ActionCallback>,
 }
 
 impl Default for ChipGenieView {
@@ -431,7 +434,6 @@ impl ChipGenieView {
             on_tree_width_change: None,
             on_select_wdb: None,
             on_drop_wdb: None,
-            on_skip_wdb: None,
         }
     }
 
@@ -491,10 +493,6 @@ impl ChipGenieView {
         self.on_drop_wdb = Some(callback);
     }
 
-    pub fn set_on_skip_wdb(&mut self, callback: ActionCallback) {
-        self.on_skip_wdb = Some(callback);
-    }
-
     pub fn needs_chips_db(&self) -> bool {
         self.needs_chips_db
     }
@@ -540,25 +538,34 @@ impl ChipGenieView {
         &self,
         id: &'static str,
         label: impl Into<SharedString>,
+        disabled: bool,
         on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        div()
+        let base = div()
             .id(id)
             .flex_shrink_0()
             .px(px(10.0))
             .py(px(5.0))
             .rounded(px(4.0))
-            .bg(rgb(COLOR_BTN))
-            .hover(|style| style.bg(rgb(COLOR_BTN_HOVER)))
-            .cursor_pointer()
             .text_size(px(12.0))
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(rgb(COLOR_TEXT))
-            .child(label.into())
-            .on_click(cx.listener(move |this, _event, window, cx| {
-                on_click(this, window, cx);
-            }))
+            .child(label.into());
+
+        if disabled {
+            base.bg(rgb(COLOR_BTN_DISABLED_BG))
+                .border_1()
+                .border_color(rgb(COLOR_BTN_DISABLED_BORDER))
+                .text_color(rgb(COLOR_BTN_DISABLED_TEXT))
+        } else {
+            base.bg(rgb(COLOR_BTN))
+                .hover(|style| style.bg(rgb(COLOR_BTN_HOVER)))
+                .cursor_pointer()
+                .text_color(rgb(COLOR_TEXT))
+                .on_click(cx.listener(move |this, _event, window, cx| {
+                    on_click(this, window, cx);
+                }))
+        }
     }
 
     fn render_auto_refresh_checkbox(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -760,6 +767,7 @@ impl ChipGenieView {
                     .child(self.render_button(
                         "refresh-btn",
                         lang.refresh(),
+                        self.auto_refresh,
                         |this, window, cx| {
                             if let Some(cb) = this.on_refresh.take() {
                                 cb(this, window, cx);
@@ -1008,10 +1016,6 @@ impl ChipGenieView {
             );
         }
 
-        if self.needs_chips_db {
-            content = content.child(self.render_db_setup_card(cx));
-        }
-
         match &self.status {
             ProbeStatus::Idle => {
                 content = content.child(
@@ -1173,33 +1177,34 @@ impl ChipGenieView {
             .child(scroll_area)
     }
 
-    fn render_db_setup_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_db_setup_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let lang = self.language;
         let busy = self.db_setup_busy;
 
         let mut card = div()
             .id("wdb-setup-card")
             .w_full()
-            .min_w(px(0.0))
+            .max_w(px(520.0))
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .gap(px(10.0))
-            .p(px(14.0))
-            .rounded(px(6.0))
+            .gap(px(12.0))
+            .p(px(20.0))
+            .rounded(px(8.0))
             .bg(rgb(COLOR_PANEL))
-            .border_1()
+            .border_2()
             .border_color(rgb(COLOR_LABEL))
+            .occlude()
             .child(
                 div()
-                    .text_size(px(14.0))
+                    .text_size(px(15.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(COLOR_LABEL))
                     .child(lang.db_missing_title()),
             )
             .child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .text_color(rgb(COLOR_TEXT))
                     .child(lang.db_missing_body()),
             )
@@ -1207,20 +1212,22 @@ impl ChipGenieView {
                 div()
                     .id("wdb-drop-zone")
                     .w_full()
-                    .py(px(22.0))
-                    .px(px(14.0))
+                    .py(px(28.0))
+                    .px(px(16.0))
                     .flex()
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .gap(px(10.0))
+                    .gap(px(12.0))
                     .rounded(px(6.0))
                     .bg(rgb(COLOR_ROW))
                     .border_2()
                     .border_dashed()
                     .border_color(rgb(COLOR_LABEL))
                     .drag_over::<ExternalPaths>(|style, _, _, _| {
-                        style.bg(rgb(COLOR_ROW_HOVER)).border_color(rgb(COLOR_ACCENT_MSC))
+                        style
+                            .bg(rgb(COLOR_ROW_HOVER))
+                            .border_color(rgb(COLOR_ACCENT_MSC))
                     })
                     .child(
                         div()
@@ -1233,52 +1240,18 @@ impl ChipGenieView {
                                 lang.db_drop_hint()
                             }),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(self.render_button(
-                                "select-wdb-btn",
-                                lang.select_wdb(),
-                                |this, window, cx| {
-                                    if !this.db_setup_busy {
-                                        if let Some(cb) = this.on_select_wdb.take() {
-                                            cb(this, window, cx);
-                                            this.on_select_wdb = Some(cb);
-                                        }
-                                    }
-                                },
-                                cx,
-                            ))
-                            .child(
-                                div()
-                                    .id("skip-wdb-btn")
-                                    .flex_shrink_0()
-                                    .px(px(10.0))
-                                    .py(px(5.0))
-                                    .rounded(px(4.0))
-                                    .bg(rgb(COLOR_PANEL))
-                                    .border_1()
-                                    .border_color(rgb(COLOR_BORDER))
-                                    .hover(|style| style.bg(rgb(COLOR_ROW_HOVER)))
-                                    .cursor_pointer()
-                                    .text_size(px(12.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(COLOR_TEXT))
-                                    .child(lang.skip_for_now())
-                                    .on_click(cx.listener(|this, _event, window, cx| {
-                                        this.needs_chips_db = false;
-                                        this.db_setup_error = None;
-                                        if let Some(cb) = this.on_skip_wdb.take() {
-                                            cb(this, window, cx);
-                                            this.on_skip_wdb = Some(cb);
-                                        }
-                                        cx.notify();
-                                    })),
-                            ),
-                    ),
+                    .child(self.render_button(
+                        "select-wdb-btn",
+                        lang.select_wdb(),
+                        busy,
+                        |this, window, cx| {
+                            if let Some(cb) = this.on_select_wdb.take() {
+                                cb(this, window, cx);
+                                this.on_select_wdb = Some(cb);
+                            }
+                        },
+                        cx,
+                    )),
             );
 
         if let Some(ref err) = self.db_setup_error {
@@ -1297,7 +1270,29 @@ impl ChipGenieView {
             );
         }
 
-        card
+        div()
+            .id("wdb-modal-backdrop")
+            .absolute()
+            .inset_0()
+            .size_full()
+            .p(px(24.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgba(COLOR_MODAL_BACKDROP))
+            .occlude()
+            .on_mouse_down(MouseButton::Left, cx.listener(|_this, _event, _window, cx| {
+                cx.stop_propagation();
+            }))
+            .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                if let Some(path) = paths.paths().first().cloned() {
+                    if let Some(cb) = this.on_drop_wdb.take() {
+                        cb(path, this, window, cx);
+                        this.on_drop_wdb = Some(cb);
+                    }
+                }
+            }))
+            .child(card)
     }
 }
 
@@ -1321,8 +1316,9 @@ impl Render for ChipGenieView {
         }
         let effective_tree_w = clamp_tree_width(self.tree_width, viewport_w);
 
-        let root = div()
+        let mut root = div()
             .id("chipgenie-root")
+            .relative()
             .size_full()
             .min_h(px(0.0))
             .min_w(px(0.0))
@@ -1391,9 +1387,16 @@ impl Render for ChipGenieView {
                 }),
             );
 
-        root.child(self.render_tree_pane(effective_tree_w, cx))
+        root = root
+            .child(self.render_tree_pane(effective_tree_w, cx))
             .child(self.render_splitter(effective_tree_w, cx))
-            .child(self.render_info_pane(viewport_w, cx))
+            .child(self.render_info_pane(viewport_w, cx));
+
+        if self.needs_chips_db {
+            root = root.child(self.render_db_setup_modal(cx));
+        }
+
+        root
     }
 }
 
