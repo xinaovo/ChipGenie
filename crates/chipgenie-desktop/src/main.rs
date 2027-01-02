@@ -21,7 +21,7 @@ use chipgenie_nusb::{
     app_dir, chips_db_path, discover_valid_database, inspect_device_descriptors, is_mass_storage,
     list_devices, parse_usbfs_bus_addr, probe_device_info,
 };
-use chipgenie_ui::{set_active_locale, ChipGenieView, Language, ProbeStatus};
+use chipgenie_ui::{set_active_locale, ChipGenieView, Language, ProbeStatus, VersionInfo};
 use clap::Parser;
 use gpui::{
     px, size, App, AppContext, Bounds, Context, PathPromptOptions, QuitMode, Window, WindowBounds,
@@ -34,6 +34,71 @@ use tree::{build_usb_tree, TreeDevice};
 
 const AUTO_REFRESH_INTERVAL: Duration = Duration::from_millis(1500);
 const TOAST_DURATION: Duration = Duration::from_secs(3);
+
+fn detect_os_info() -> String {
+    #[cfg(target_os = "linux")]
+    {
+        let pretty = std::fs::read_to_string("/etc/os-release")
+            .ok()
+            .and_then(|text| {
+                text.lines().find_map(|line| {
+                    line.strip_prefix("PRETTY_NAME=")
+                        .map(|v| v.trim().trim_matches('"').to_string())
+                })
+            })
+            .filter(|s| !s.is_empty());
+        let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        match (pretty, kernel) {
+            (Some(name), Some(k)) => format!("{name} (kernel {k}, {})", std::env::consts::ARCH),
+            (Some(name), None) => format!("{name} ({})", std::env::consts::ARCH),
+            (None, Some(k)) => format!("Linux {k} ({})", std::env::consts::ARCH),
+            (None, None) => format!("{} ({})", std::env::consts::OS, std::env::consts::ARCH),
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let name = std::process::Command::new("sw_vers")
+            .arg("-productName")
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| !s.is_empty());
+        let ver = std::process::Command::new("sw_vers")
+            .arg("-productVersion")
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| !s.is_empty());
+        match (name, ver) {
+            (Some(n), Some(v)) => format!("{n} {v} ({})", std::env::consts::ARCH),
+            _ => format!("macOS ({})", std::env::consts::ARCH),
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        format!("Windows ({})", std::env::consts::ARCH)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        format!("{} ({})", std::env::consts::OS, std::env::consts::ARCH)
+    }
+}
+
+fn collect_version_info() -> VersionInfo {
+    VersionInfo {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        commit: env!("CHIPGENIE_BUILD_COMMIT").to_string(),
+        target: env!("CHIPGENIE_BUILD_TARGET").to_string(),
+        profile: env!("CHIPGENIE_BUILD_PROFILE").to_string(),
+        rustc: env!("CHIPGENIE_RUSTC_VERSION").to_string(),
+        os_info: detect_os_info(),
+    }
+}
 const APP_ICON_PNG: &[u8] = include_bytes!("../../../packaging/linux/chipgenie.png");
 
 fn load_window_icon() -> Option<Arc<image::RgbaImage>> {
@@ -492,7 +557,7 @@ fn main() {
                     let entity = cx.new(|_| {
                         let mut view = ChipGenieView::new();
                         let st = state_for_window.borrow();
-                        view.set_version(env!("CARGO_PKG_VERSION"));
+                        view.set_version_info(collect_version_info());
                         view.set_app_dir_hint(
                             app_dir()
                                 .map(|p| p.display().to_string())
@@ -743,11 +808,22 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::load_window_icon;
+    use super::{collect_version_info, load_window_icon};
 
     #[test]
     fn loads_embedded_window_icon() {
         let icon = load_window_icon().expect("embedded PNG icon should decode");
         assert_eq!(icon.dimensions(), (256, 256));
+    }
+
+    #[test]
+    fn collects_non_empty_version_info() {
+        let info = collect_version_info();
+        assert!(!info.version.is_empty());
+        assert!(!info.commit.is_empty());
+        assert!(!info.target.is_empty());
+        assert!(!info.profile.is_empty());
+        assert!(!info.rustc.is_empty());
+        assert!(!info.os_info.is_empty());
     }
 }

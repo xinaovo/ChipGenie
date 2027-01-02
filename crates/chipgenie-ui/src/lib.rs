@@ -372,9 +372,23 @@ struct DragScrollbar {
     thumb_height: f32,
 }
 
+/// Build and host metadata displayed in the Version Information modal.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VersionInfo {
+    pub version: String,
+    pub commit: String,
+    pub target: String,
+    pub profile: String,
+    pub rustc: String,
+    pub os_info: String,
+}
+
 /// ChipGenie GPUI view for the desktop frontend.
 pub struct ChipGenieView {
     version: String,
+    version_info: VersionInfo,
+    show_version_modal: bool,
+    show_eula_readonly: bool,
     language: Language,
     system_language: Language,
     lang_menu_open: bool,
@@ -422,6 +436,12 @@ impl ChipGenieView {
     pub fn new() -> Self {
         Self {
             version: env!("CARGO_PKG_VERSION").to_string(),
+            version_info: VersionInfo {
+                version: env!("CARGO_PKG_VERSION").to_string(),
+                ..Default::default()
+            },
+            show_version_modal: false,
+            show_eula_readonly: false,
             language: Language::En,
             system_language: Language::En,
             lang_menu_open: false,
@@ -460,7 +480,14 @@ impl ChipGenieView {
     }
 
     pub fn set_version(&mut self, version: impl Into<String>) {
-        self.version = version.into();
+        let v = version.into();
+        self.version = v.clone();
+        self.version_info.version = v;
+    }
+
+    pub fn set_version_info(&mut self, info: VersionInfo) {
+        self.version = info.version.clone();
+        self.version_info = info;
     }
 
     pub fn set_initial_language(&mut self, lang: Language) {
@@ -817,11 +844,30 @@ impl ChipGenieView {
             .child(lang_control)
             .child(
                 div()
+                    .id("version-info-btn")
                     .flex_shrink_0()
+                    .px(px(8.0))
+                    .py(px(3.0))
+                    .rounded(px(4.0))
+                    .bg(rgb(COLOR_ROW))
+                    .border_1()
+                    .border_color(rgb(COLOR_BORDER))
                     .text_size(px(12.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(COLOR_LABEL))
-                    .child(SharedString::from(format!("v{}", self.version))),
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(COLOR_BTN_DISABLED_TEXT))
+                    .hover(|style| {
+                        style
+                            .bg(rgb(COLOR_ROW_HOVER))
+                            .border_color(rgb(COLOR_LABEL))
+                            .text_color(rgb(COLOR_TEXT))
+                    })
+                    .cursor_pointer()
+                    .child(SharedString::from(format!("v{}", self.version)))
+                    .on_click(cx.listener(|this, _event, _window, cx| {
+                        this.lang_menu_open = false;
+                        this.show_version_modal = true;
+                        cx.notify();
+                    })),
             )
     }
 
@@ -1393,7 +1439,7 @@ impl ChipGenieView {
             .child(card)
     }
 
-    fn render_eula_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_eula_modal(&self, read_only: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let lang = self.language;
         let arrow = if self.lang_menu_open { "▲" } else { "▼" };
 
@@ -1620,6 +1666,49 @@ impl ChipGenieView {
                 .child(SharedString::from(lang.eula_closing())),
         );
 
+        let eula_buttons = if read_only {
+            div().flex().flex_row().gap(px(10.0)).child(self.render_button(
+                "eula-ok-btn",
+                lang.about_ok(),
+                false,
+                |this, _window, cx| {
+                    this.show_eula_readonly = false;
+                    this.lang_menu_open = false;
+                    cx.notify();
+                },
+                cx,
+            ))
+        } else {
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(10.0))
+                .child(self.render_button(
+                    "eula-decline-btn",
+                    lang.eula_decline(),
+                    false,
+                    |this, window, cx| {
+                        if let Some(cb) = this.on_quit.take() {
+                            cb(this, window, cx);
+                            this.on_quit = Some(cb);
+                        }
+                    },
+                    cx,
+                ))
+                .child(self.render_button(
+                    "eula-accept-btn",
+                    lang.eula_accept(),
+                    false,
+                    |this, window, cx| {
+                        if let Some(cb) = this.on_accept_eula.take() {
+                            cb(this, window, cx);
+                            this.on_accept_eula = Some(cb);
+                        }
+                    },
+                    cx,
+                ))
+        };
+
         let card = div()
             .id("eula-modal-card")
             .w_full()
@@ -1656,40 +1745,142 @@ impl ChipGenieView {
                     .border_t_1()
                     .border_color(rgb(COLOR_BORDER))
                     .child(lang_control)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap(px(10.0))
-                            .child(self.render_button(
-                                "eula-decline-btn",
-                                lang.eula_decline(),
-                                false,
-                                |this, window, cx| {
-                                    if let Some(cb) = this.on_quit.take() {
-                                        cb(this, window, cx);
-                                        this.on_quit = Some(cb);
-                                    }
-                                },
-                                cx,
-                            ))
-                            .child(self.render_button(
-                                "eula-accept-btn",
-                                lang.eula_accept(),
-                                false,
-                                |this, window, cx| {
-                                    if let Some(cb) = this.on_accept_eula.take() {
-                                        cb(this, window, cx);
-                                        this.on_accept_eula = Some(cb);
-                                    }
-                                },
-                                cx,
-                            )),
-                    ),
+                    .child(eula_buttons),
             );
 
         div()
             .id("eula-modal-backdrop")
+            .absolute()
+            .inset_0()
+            .size_full()
+            .p(px(24.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgba(COLOR_MODAL_BACKDROP))
+            .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_this, _event, _window, cx| {
+                    cx.stop_propagation();
+                }),
+            )
+            .child(card)
+    }
+
+    fn render_version_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let lang = self.language;
+        let info = &self.version_info;
+        let rows = [
+            (lang.about_version(), format!("v{}", info.version)),
+            (lang.about_commit(), info.commit.clone()),
+            (lang.about_target(), info.target.clone()),
+            (lang.about_profile(), info.profile.clone()),
+            (lang.about_compiler(), info.rustc.clone()),
+            (lang.about_os(), info.os_info.clone()),
+        ];
+
+        let mut table = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(rgb(COLOR_BORDER))
+            .bg(rgb(COLOR_ROW));
+
+        for (idx, (label, value)) in rows.into_iter().enumerate() {
+            let mut row = div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap(px(12.0))
+                .px(px(12.0))
+                .py(px(7.0));
+            if idx > 0 {
+                row = row.border_t_1().border_color(rgb(COLOR_BORDER));
+            }
+            let display_val = if value.trim().is_empty() {
+                lang.unknown()
+            } else {
+                value
+            };
+            row = row
+                .child(
+                    div()
+                        .w(px(170.0))
+                        .flex_shrink_0()
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(COLOR_LABEL))
+                        .child(SharedString::from(label)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_size(px(12.0))
+                        .text_color(rgb(COLOR_TEXT))
+                        .child(SharedString::from(display_val)),
+                );
+            table = table.child(row);
+        }
+
+        let card = div()
+            .id("version-modal-card")
+            .w_full()
+            .max_w(px(560.0))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .p(px(20.0))
+            .rounded(px(8.0))
+            .bg(rgb(COLOR_PANEL))
+            .border_2()
+            .border_color(rgb(COLOR_LABEL))
+            .child(
+                div()
+                    .text_size(px(15.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(COLOR_LABEL))
+                    .child(SharedString::from(lang.about_title())),
+            )
+            .child(table)
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.0))
+                    .child(self.render_button(
+                        "version-view-eula-btn",
+                        lang.about_view_eula(),
+                        false,
+                        |this, _window, cx| {
+                            this.lang_menu_open = false;
+                            this.show_eula_readonly = true;
+                            cx.notify();
+                        },
+                        cx,
+                    ))
+                    .child(self.render_button(
+                        "version-ok-btn",
+                        lang.about_ok(),
+                        false,
+                        |this, _window, cx| {
+                            this.show_version_modal = false;
+                            cx.notify();
+                        },
+                        cx,
+                    )),
+            );
+
+        div()
+            .id("version-modal-backdrop")
             .absolute()
             .inset_0()
             .size_full()
@@ -1967,11 +2158,15 @@ impl Render for ChipGenieView {
         }
 
         if self.eula_required {
-            root = root.child(self.render_eula_modal(cx));
+            root = root.child(self.render_eula_modal(false, cx));
         } else if let Some(ref err) = self.chipgenie_db_error {
             root = root.child(self.render_chipgenie_db_error_modal(err, cx));
         } else if self.needs_chips_db {
             root = root.child(self.render_db_setup_modal(cx));
+        } else if self.show_eula_readonly {
+            root = root.child(self.render_eula_modal(true, cx));
+        } else if self.show_version_modal {
+            root = root.child(self.render_version_modal(cx));
         }
 
         root

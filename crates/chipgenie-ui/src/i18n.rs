@@ -425,6 +425,43 @@ impl Language {
     pub fn eula_closing(self) -> String {
         self.tr("eula.closing")
     }
+
+    // About / Version Information modal
+    pub fn about_title(self) -> String {
+        self.tr("about.title")
+    }
+
+    pub fn about_version(self) -> String {
+        self.tr("about.version")
+    }
+
+    pub fn about_commit(self) -> String {
+        self.tr("about.commit")
+    }
+
+    pub fn about_target(self) -> String {
+        self.tr("about.target")
+    }
+
+    pub fn about_profile(self) -> String {
+        self.tr("about.profile")
+    }
+
+    pub fn about_compiler(self) -> String {
+        self.tr("about.compiler")
+    }
+
+    pub fn about_os(self) -> String {
+        self.tr("about.os")
+    }
+
+    pub fn about_view_eula(self) -> String {
+        self.tr("about.view_eula")
+    }
+
+    pub fn about_ok(self) -> String {
+        self.tr("about.ok")
+    }
 }
 
 /// Update `rust-i18n`'s global active locale.
@@ -499,6 +536,15 @@ mod tests {
             assert_eq!(lang.eula_before_items().len(), 5);
             assert!(lang.eula_risk_items().iter().all(|s| !s.starts_with("eula.")));
             assert!(lang.eula_before_items().iter().all(|s| !s.starts_with("eula.")));
+            assert!(!lang.about_title().starts_with("about."));
+            assert!(!lang.about_version().starts_with("about."));
+            assert!(!lang.about_commit().starts_with("about."));
+            assert!(!lang.about_target().starts_with("about."));
+            assert!(!lang.about_profile().starts_with("about."));
+            assert!(!lang.about_compiler().starts_with("about."));
+            assert!(!lang.about_os().starts_with("about."));
+            assert!(!lang.about_view_eula().starts_with("about."));
+            assert!(!lang.about_ok().starts_with("about."));
         }
     }
 }
